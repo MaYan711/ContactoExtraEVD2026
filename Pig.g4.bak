@@ -1,0 +1,79 @@
+grammar Pig;
+
+// Reglas del parser
+
+programa
+    : globales? principal EOF
+    ;
+
+globales
+    : VARIABILES declaracion+
+    ;
+
+declaracion
+    : ESTO ID DOS_PUNTOS inicializacion PUNTO_COMA
+    ;
+
+inicializacion
+    : tipoExplicito expresion
+    | booleano
+    ;
+
+tipoExplicito
+    : NUMERUS
+    | TEXTUM
+    | DECIMALIS
+    | LITTERA
+    ;
+
+booleano
+    : VERUM
+    | FALSUS
+    ;
+
+principal
+    : MAIOR instruccion* FINIS PUNTO_COMA
+    ;
+
+instruccion
+    : impresion
+    ;
+
+impresion
+    : IMPRIMIR expresion (IMPRIMIR expresion)* PUNTO_COMA
+    ;
+
+expresion
+    : CADENA
+    | ENTERO
+    | DECIMAL
+    | CARACTER
+    | booleano
+    | ID
+    ;
+
+// Reglas del lexer
+
+VARIABILES : 'VARIABILES>' ;
+MAIOR      : 'MAIOR>' ;
+FINIS      : 'FINIS' ;
+
+ESTO       : 'esto' ;
+NUMERUS    : 'numerus' ;
+TEXTUM     : 'textum' ;
+DECIMALIS  : 'decimalis' ;
+LITTERA    : 'littera' ;
+VERUM      : 'verum' ;
+FALSUS     : 'falsus' ;
+
+IMPRIMIR   : '>>' ;
+DOS_PUNTOS : ':' ;
+PUNTO_COMA : ';' ;
+
+CADENA     : '"' ~["\r\n]* '"' ;
+CARACTER   : '\'' ~['\r\n] '\'' ;
+DECIMAL    : [0-9]+ '.' [0-9]+ ;
+ENTERO     : [0-9]+ ;
+ID         : [a-zA-Z_] [a-zA-Z_0-9]* ;
+
+ESPACIOS   : [ \t\r\n]+ -> skip ;
