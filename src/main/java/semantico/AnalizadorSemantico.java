@@ -65,9 +65,100 @@ public final class AnalizadorSemantico {
             case Ast.Impresion impresion ->
                     analizarImpresion(impresion);
 
+            case Ast.Si condicional -> analizarSi(condicional);
+
+            case Ast.Mientras ciclo -> {
+                verificarCondicion(ciclo.condicion());
+                analizarBloque("dum", ciclo.cuerpo());
+            }
+
+            case Ast.HacerMientras ciclo -> {
+                analizarBloque("facere", ciclo.cuerpo());
+                verificarCondicion(ciclo.condicion());
+            }
+
+            case Ast.Para ciclo -> analizarPara(ciclo);
+
+            case Ast.Cambio cambio -> analizarCambio(cambio);
+
             default -> throw new UnsupportedOperationException(
                     "Sentencia pendiente de analizar"
             );
+        }
+    }
+
+    private void analizarPara(Ast.Para ciclo) {
+        var posicion = ciclo.posicion();
+        String ambito = tablaSimbolos.obtenerAmbitoActual()
+                + "/per@" + posicion.linea() + ":" + posicion.columna();
+
+        tablaSimbolos.entrarAmbito(ambito);
+
+        try {
+            if (ciclo.inicio() instanceof Ast.Declaracion declaracion) {
+                analizarSentencia(declaracion);
+            } else if (ciclo.inicio() instanceof Ast.Expresion expresion) {
+                analizarExpresionDeCabecera(expresion);
+            }
+
+            if (ciclo.condicion() != null) {
+                verificarCondicion(ciclo.condicion());
+            }
+
+            analizarBloque("cuerpo", ciclo.cuerpo());
+
+            if (ciclo.actualizacion() != null) {
+                analizarExpresionDeCabecera(ciclo.actualizacion());
+            }
+        } finally {
+            tablaSimbolos.salirAmbito();
+        }
+    }
+
+    private void analizarExpresionDeCabecera(Ast.Expresion expresion) {
+        if (expresion instanceof Ast.Asignacion asignacion) {
+            analizarAsignacion(asignacion);
+        } else {
+            analizarExpresion(expresion);
+        }
+    }
+
+    private void analizarSi(Ast.Si condicional) {
+        verificarCondicion(condicional.condicion());
+        analizarBloque("si", condicional.cuerpo());
+
+        for (var alternativa : condicional.alternativas()) {
+            if (alternativa.condicion() != null) {
+                verificarCondicion(alternativa.condicion());
+            }
+            analizarBloque("aliter", alternativa.cuerpo());
+        }
+    }
+
+    private void verificarCondicion(Ast.Expresion condicion) {
+        TipoDato tipo = analizarExpresion(condicion);
+
+        if (tipo != TipoDato.ERROR && tipo != TipoDato.BOOLEANO) {
+            registrarError(
+                    "La condición debe ser BOOLEANO y se obtuvo " + tipo,
+                    condicion.posicion()
+            );
+        }
+    }
+
+    private void analizarBloque(String nombre, Ast.Bloque bloque) {
+        var posicion = bloque.posicion();
+        String ambito = tablaSimbolos.obtenerAmbitoActual()
+                + "/" + nombre
+                + "@" + posicion.linea() + ":" + posicion.columna();
+
+        tablaSimbolos.entrarAmbito(ambito);
+        try {
+            for (var sentencia : bloque.sentencias()) {
+                analizarSentencia(sentencia);
+            }
+        } finally {
+            tablaSimbolos.salirAmbito();
         }
     }
 
@@ -195,12 +286,41 @@ public final class AnalizadorSemantico {
             case Ast.OperacionUnaria unaria ->
                     analizarOperacionUnaria(unaria);
 
+            case Ast.Cambio cambio -> analizarCambio(cambio);
+
             default -> throw new UnsupportedOperationException(
                     "Expresion pendiente de analizar"
             );
         };
     }
 
+
+    private TipoDato analizarCambio(Ast.Cambio cambio) {
+        if (!(cambio.operando() instanceof Ast.Identificador identificador)) {
+            throw new UnsupportedOperationException(
+                    "Cambio sobre un operando distinto de una variable simple pendiente en línea "
+                            + cambio.posicion().linea()
+            );
+        }
+
+        TipoDato tipo = analizarIdentificador(identificador);
+
+        if (tipo == TipoDato.ERROR) {
+            return TipoDato.ERROR;
+        }
+
+        if (!tipo.esNumerico()) {
+            registrarError(
+                    "El operador " + cambio.operador()
+                            + " requiere una variable numérica; "
+                            + identificador.nombre() + " es de tipo " + tipo,
+                    cambio.posicion()
+            );
+            return TipoDato.ERROR;
+        }
+
+        return tipo;
+    }
     private TipoDato analizarIdentificador(
             Ast.Identificador identificador
     ) {

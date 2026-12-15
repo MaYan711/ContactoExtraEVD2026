@@ -59,7 +59,17 @@ public final class TablaSimbolos {
             int linea,
             int columna
     ) {
+        return declarar(nombre, tipo, categoria, linea, columna, tipo.name());
+    }
 
+    public boolean declarar(
+            String nombre,
+            TipoDato tipo,
+            CategoriaSimbolo categoria,
+            int linea,
+            int columna,
+            String tipoDeclarado
+    ) {
         Ambito actual = ambitos.peek();
 
         if (actual.simbolos().containsKey(nombre)) {
@@ -72,13 +82,12 @@ public final class TablaSimbolos {
                 categoria,
                 actual.nombre(),
                 linea,
-                columna
+                columna,
+                tipoDeclarado
         );
 
         actual.simbolos().put(nombre, simbolo);
-
         historial.add(simbolo);
-
         return true;
     }
 

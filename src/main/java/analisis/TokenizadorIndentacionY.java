@@ -105,7 +105,8 @@ public final class TokenizadorIndentacionY extends YLexer {
 
         agregarMarca(
                 ERROR_INDENTACION,
-                "<Sangria invalida: " + columnas + " columnas>",
+                "<Sangría inválida: " + columnas + " columnas. Niveles abiertos: "
+                        + niveles + ". Para abrir un bloque: " + (actual + COLUMNAS_POR_NIVEL) + ">",
                 referencia
         );
     }

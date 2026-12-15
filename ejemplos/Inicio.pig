@@ -1,0 +1,3 @@
+MAIOR>
+    >> "Hola";
+FINIS;

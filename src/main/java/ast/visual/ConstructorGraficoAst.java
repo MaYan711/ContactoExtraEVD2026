@@ -3,8 +3,28 @@ package ast.visual;
 import static ast.visual.NodoGrafico.Tipo.*;
 
 import ast.Ast.*;
+import ast.y.AstY;
+import ast.z.AstZ;
 
 public class ConstructorGraficoAst {
+    private enum Lenguaje { PIG, Y, Z }
+    private final Lenguaje lenguaje;
+
+    public ConstructorGraficoAst() {
+        this(Lenguaje.PIG);
+    }
+
+    private ConstructorGraficoAst(Lenguaje lenguaje) {
+        this.lenguaje = lenguaje;
+    }
+
+    private NodoGrafico programaY(AstY.ProgramaY programa) {
+        var raiz = new NodoGrafico("ProgramaY", RAIZ);
+        for (var estructura : programa.estructuras()) raiz.agregarHijo(construir(estructura));
+        for (var funcion : programa.funciones()) raiz.agregarHijo(construir(funcion));
+        return raiz;
+    }
+
     private NodoGrafico grupo(String nombre, Nodo... hijos) {
         NodoGrafico padre = new NodoGrafico(nombre, BLOQUE);
         for (Nodo hijo : hijos) {
@@ -21,64 +41,102 @@ public class ConstructorGraficoAst {
 
     public NodoGrafico construir(Nodo nodo) {
         return switch (nodo) {
-
-            case ast.y.AstY.ProgramaY programa -> {
-                var raiz = new NodoGrafico("ProgramaY", RAIZ);
-
-                for (var estructura : programa.estructuras()) {
-                    raiz.agregarHijo(construir(estructura));
-                }
-
-                for (var funcion : programa.funciones()) {
-                    raiz.agregarHijo(construir(funcion));
-                }
-
+            case ast.z.AstZ.ProgramaZ programa -> {
+                if (lenguaje != Lenguaje.Z) yield new ConstructorGraficoAst(Lenguaje.Z).construir(programa);
+                var raiz = new NodoGrafico("ProgramaZ", RAIZ);
+                if (programa.paquete() != null) raiz.agregarHijo(construir(programa.paquete()));
+                for (var entrada : programa.importaciones()) raiz.agregarHijo(construir(entrada));
+                raiz.agregarHijo(construir(programa.clase()));
                 yield raiz;
             }
-
-            case ast.y.AstY.Estructura estructura -> {
-                var padre = grupo("estructura " + estructura.nombre());
-
-                for (var atributo : estructura.atributos()) {
-                    padre.agregarHijo(construir(atributo));
-                }
-
+            case ast.z.AstZ.Paquete p -> new NodoGrafico("package " + p.nombre(), INSTRUCCION);
+            case ast.z.AstZ.Importacion i -> new NodoGrafico("import " + i.ruta() + (i.comodin() ? ".*" : ""), INSTRUCCION);
+            case ast.z.AstZ.Clase c -> {
+                var padre = grupo((c.publica() ? "public class " : "class ") + c.nombre());
+                if (c.superclase() != null) padre.agregarHijo(new NodoGrafico("extends " + c.superclase(), TIPO));
+                for (var miembro : c.miembros()) padre.agregarHijo(construir(miembro));
                 yield padre;
             }
-
-            case ast.y.AstY.Atributo atributo ->
-                    new NodoGrafico(atributo.tipo() + " " + atributo.nombre(), TIPO);
-
-            case ast.y.AstY.Funcion funcion -> {
+            case AstZ.Atributo a -> {
+                var n = grupo("Atributo " + a.nombre());
+                if (a.acceso() != null) n.agregarHijo(new NodoGrafico(a.acceso(), INSTRUCCION));
+                n.agregarHijo(new NodoGrafico(a.tipo(), TIPO));
+                if (a.inicializador() != null) n.agregarHijo(construir(a.inicializador()));
+                yield n;
+            }
+            case AstZ.Parametro p -> new NodoGrafico("Parametro " + p.tipo() + " " + p.nombre(), TIPO);
+            case AstZ.Constructor c -> {
+                var n = grupo("Constructor " + c.nombre());
+                if (c.acceso() != null) n.agregarHijo(new NodoGrafico(c.acceso(), INSTRUCCION));
+                for (var p : c.parametros()) n.agregarHijo(construir(p));
+                n.agregarHijo(construir(c.bloque()));
+                yield n;
+            }
+            case AstZ.Metodo m -> {
+                var n = grupo("Metodo " + m.nombre());
+                if (m.sobrescribe()) n.agregarHijo(new NodoGrafico("@Override", INSTRUCCION));
+                if (m.acceso() != null) n.agregarHijo(new NodoGrafico(m.acceso(), INSTRUCCION));
+                for (var p : m.parametros()) n.agregarHijo(construir(p));
+                n.agregarHijo(new NodoGrafico("-> " + m.tipoRetorno(), TIPO));
+                n.agregarHijo(construir(m.bloque()));
+                yield n;
+            }
+            case AstZ.Ternaria t -> grupo("?:", t.condicion(), t.siVerdadero(), t.siFalso());
+            case AstZ.AsignacionCompuesta a -> grupo(a.operador(), a.destino(), a.valor());
+            case AstZ.NuevoArreglo a -> {
+                var n = grupo("new " + a.tipo());
+                for (var dimension : a.dimensiones()) n.agregarHijo(grupo("Dimension", dimension));
+                yield n;
+            }
+            case AstZ.Instruccion i -> construir(i.contenido());
+            case AstZ.Rama r -> {
+                var n = grupo(r.etiqueta());
+                for (var hijo : r.hijos()) n.agregarHijo(construir(hijo));
+                yield n;
+            }
+            case AstY.ProgramaY programa -> new ConstructorGraficoAst(Lenguaje.Y).programaY(programa);
+            case AstY.Estructura estructura -> {
+                var padre = grupo("estructura " + estructura.nombre());
+                for (var atributo : estructura.atributos()) padre.agregarHijo(construir(atributo));
+                yield padre;
+            }
+            case AstY.Atributo atributo -> {
+                var nodoAtributo = new NodoGrafico(atributo.tipo() + " " + atributo.nombre(), TIPO);
+                for (var dimension : atributo.dimensiones()) nodoAtributo.agregarHijo(grupo("Dimension", dimension));
+                yield nodoAtributo;
+            }
+            case AstY.Funcion funcion -> {
                 var padre = grupo("definir " + funcion.nombre());
-
-                for (var parametro : funcion.parametros()) {
-                    padre.agregarHijo(construir(parametro));
-                }
-
-                if (funcion.tipoRetorno() != null) {
-                    padre.agregarHijo(new NodoGrafico("-> " + funcion.tipoRetorno(), TIPO));
-                }
-
+                for (var parametro : funcion.parametros()) padre.agregarHijo(construir(parametro));
+                if (funcion.tipoRetorno() != null) padre.agregarHijo(new NodoGrafico("-> " + funcion.tipoRetorno(), TIPO));
                 padre.agregarHijo(construir(funcion.cuerpo()));
                 yield padre;
             }
-
-            case ast.y.AstY.Parametro parametro -> {
+            case AstY.Parametro parametro -> {
                 String marca = switch (parametro.forma()) {
                     case VALOR -> "";
                     case ARREGLO -> "[] ";
                     case ESTRUCTURA -> "{} ";
                 };
-
-                yield new NodoGrafico(
-                        "Parametro " + marca + parametro.tipo() + " " + parametro.nombre(),
-                        TIPO
-                );
+                yield new NodoGrafico("Parametro " + marca + parametro.tipo() + " " + parametro.nombre(), TIPO);
             }
-
-            case ast.y.AstY.Retornar retorno ->
-                    grupo("retornar", retorno.valor());
+            case AstY.Retornar retorno -> grupo("retornar", retorno.valor());
+            case AstY.Leer lectura -> new NodoGrafico("leer()", INSTRUCCION);
+            case AstY.Arreglo arreglo -> {
+                var padre = grupo("Arreglo");
+                padre.agregarHijo(new NodoGrafico(arreglo.nombre(), IDENTIFICADOR));
+                padre.agregarHijo(new NodoGrafico(arreglo.tipo(), TIPO));
+                for (var dimension : arreglo.dimensiones()) padre.agregarHijo(grupo("Dimension", dimension));
+                if (arreglo.inicializador() != null) padre.agregarHijo(construir(arreglo.inicializador()));
+                yield padre;
+            }
+            case AstY.Elegir elegir -> {
+                var padre = grupo("elegir", elegir.selector());
+                for (var caso : elegir.casos()) padre.agregarHijo(construir(caso));
+                if (elegir.siempre() != null) padre.agregarHijo(grupo("siempre", elegir.siempre()));
+                yield padre;
+            }
+            case AstY.Caso caso -> grupo("caso", caso.valor(), caso.cuerpo());
             case ProgramaPig p -> {
                 var raiz = new NodoGrafico("ProgramaPig", RAIZ);
                 for (var i : p.importaciones()) raiz.agregarHijo(construir(i));
@@ -116,7 +174,7 @@ public class ConstructorGraficoAst {
                 yield n;
             }
             case Inicializador i -> grupo("Valores", i.elementos().toArray(Nodo[]::new));
-            case Nuevo n -> grupo("novus " + n.clase(), n.argumentos().toArray(Nodo[]::new));
+            case Nuevo n -> grupo((lenguaje == Lenguaje.Z ? "new " : "novus ") + n.clase(), n.argumentos().toArray(Nodo[]::new));
             case Nulo n -> new NodoGrafico("null", LITERAL);
             case Campo c -> operador(".", c.base(), new Identificador(c.nombre(), c.posicion()));
             case Indice i -> operador("[]", i.base(), i.indice());
@@ -145,11 +203,15 @@ public class ConstructorGraficoAst {
                 for (var a : s.alternativas()) n.agregarHijo(construir(a));
                 yield n;
             }
-            case Aliter a -> grupo("aliter", a.condicion(), a.cuerpo());
-            case Mientras m -> grupo("dum", m.condicion(), m.cuerpo());
-            case HacerMientras h -> grupo("facere dum", h.cuerpo(), h.condicion());
+            case Aliter a -> {
+                String nombre = "aliter";
+                if (lenguaje == Lenguaje.Y) nombre = a.condicion() == null ? "contrario" : "sino";
+                yield grupo(nombre, a.condicion(), a.cuerpo());
+            }
+            case Mientras m -> grupo(lenguaje == Lenguaje.Y ? "mientras" : "dum", m.condicion(), m.cuerpo());
+            case HacerMientras h -> grupo(lenguaje == Lenguaje.Y ? "hacer mientras" : "facere dum", h.cuerpo(), h.condicion());
             case Para p -> {
-                var n = grupo("per");
+                var n = grupo(lenguaje == Lenguaje.Y ? "para" : "per");
                 if (p.inicio() != null) n.agregarHijo(grupo("Inicio", p.inicio()));
                 if (p.condicion() != null) n.agregarHijo(grupo("Condicion", p.condicion()));
                 if (p.actualizacion() != null)
@@ -166,7 +228,12 @@ public class ConstructorGraficoAst {
             case Decimal d -> new NodoGrafico(d.valor().toString(), LITERAL);
             case Texto t -> new NodoGrafico(t.lexema(), LITERAL);
             case Caracter c -> new NodoGrafico(c.lexema(), LITERAL);
-            case Booleano b -> new NodoGrafico(b.valor() ? "verum" : "falsus", LITERAL);
+            case Booleano b -> {
+                String etiqueta = b.valor() ? "verum" : "falsus";
+                if (lenguaje == Lenguaje.Y) etiqueta = b.valor() ? "verdadero" : "falso";
+                if (lenguaje == Lenguaje.Z) etiqueta = Boolean.toString(b.valor());
+                yield new NodoGrafico(etiqueta, LITERAL);
+            }
             case Identificador i -> new NodoGrafico(i.nombre(), IDENTIFICADOR);
             default ->
                     throw new UnsupportedOperationException(
