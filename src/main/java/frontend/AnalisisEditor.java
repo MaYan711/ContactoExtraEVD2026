@@ -20,15 +20,26 @@ import java.util.stream.Collectors;
 public final class AnalisisEditor {
 
     public static final List<String> COLUMNAS_TIPOS = List.of(
-            "Tipo definido", "Campo", "Tipo del campo", "Línea", "Columna"
+            "Tipo definido",
+            "Campo",
+            "Tipo del campo",
+            "Línea",
+            "Columna"
     );
 
     public static final List<String> COLUMNAS_SIMBOLOS = List.of(
-            "Nombre", "Tipo declarado", "Categoría", "Ámbito", "Línea", "Columna"
+            "Nombre",
+            "Tipo declarado",
+            "Categoría",
+            "Ámbito",
+            "Línea",
+            "Columna"
     );
 
     public static final List<String> COLUMNAS_ERRORES = List.of(
-            "Línea", "Columna", "Descripción"
+            "Línea",
+            "Columna",
+            "Descripción"
     );
 
     public record Resultado(
@@ -40,50 +51,83 @@ public final class AnalisisEditor {
             String estado
     ) {}
 
-    private final List<List<String>> tipos = new ArrayList<>();
-    private final List<List<String>> simbolos = new ArrayList<>();
-    private final List<List<String>> errores = new ArrayList<>();
+    private final List<List<String>> tipos =
+            new ArrayList<>();
+
+    private final List<List<String>> simbolos =
+            new ArrayList<>();
+
+    private final List<List<String>> errores =
+            new ArrayList<>();
+
     private String estado;
 
     private AnalisisEditor() {}
 
-    public static Ast.Nodo construirAst(Path archivo, String codigo) {
+    public static Ast.Nodo construirAst(
+            Path archivo,
+            String codigo
+    ) {
         String nombre = archivo.getFileName().toString();
         int punto = nombre.lastIndexOf('.');
 
         if (punto < 0 || punto == nombre.length() - 1) {
-            throw new IllegalArgumentException("Falta la extension del archivo.");
+            throw new IllegalArgumentException(
+                    "Falta la extension del archivo."
+            );
         }
 
-        String extension = nombre.substring(punto + 1).toLowerCase(Locale.ROOT);
+        String extension = nombre
+                .substring(punto + 1)
+                .toLowerCase(Locale.ROOT);
 
         return switch (extension) {
-            case "pig" -> new AnalizadorPig().construirAst(codigo);
-            case "y" -> new AnalizadorY().construirAst(codigo);
-            case "z" -> new AnalizadorZ().construirAst(codigo);
-            default -> throw new IllegalArgumentException(
-                    "Extension desconocida: " + extension
-            );
+            case "pig" ->
+                    new AnalizadorPig().construirAst(codigo);
+
+            case "y" ->
+                    new AnalizadorY().construirAst(codigo);
+
+            case "z" ->
+                    new AnalizadorZ().construirAst(codigo);
+
+            default ->
+                    throw new IllegalArgumentException(
+                            "Extension desconocida: " + extension
+                    );
         };
     }
 
-    public static Resultado analizar(Path archivo, String codigo) {
+    public static Resultado analizar(
+            Path archivo,
+            String codigo
+    ) {
         var analisis = new AnalisisEditor();
         Ast.Nodo raiz = construirAst(archivo, codigo);
 
         try {
             if (raiz instanceof Ast.ProgramaPig pig) {
                 analisis.revisarPig(archivo, pig);
+
             } else if (raiz instanceof AstY.ProgramaY y) {
                 analisis.revisarY(y);
+
             } else if (raiz instanceof AstZ.ProgramaZ z) {
                 analisis.registrarZ(archivo, z);
+
             } else {
-                throw new IllegalArgumentException("Raiz de AST desconocida.");
+                throw new IllegalArgumentException(
+                        "Raiz de AST desconocida."
+                );
             }
+
         } catch (UnsupportedOperationException ex) {
-            analisis.errores.add(List.of("", "", mensaje(ex)));
-            analisis.estado = "Analisis incompleto. Hay una operacion pendiente.";
+            analisis.errores.add(
+                    List.of("", "", mensaje(ex))
+            );
+
+            analisis.estado =
+                    "Analisis incompleto. Hay una operacion pendiente.";
         }
 
         return new Resultado(
@@ -96,99 +140,190 @@ public final class AnalisisEditor {
         );
     }
 
-    private void revisarPig(Path archivo, Ast.ProgramaPig programa) {
+    private void revisarPig(
+            Path archivo,
+            Ast.ProgramaPig programa
+    ) {
         var analizador = new AnalizadorSemantico();
-        var estructuras = new ArrayList<AstY.Estructura>();
-        var leidos = new java.util.HashSet<Path>();
-        Path carpeta = archivo.toAbsolutePath().getParent();
+
+        var estructuras =
+                new ArrayList<AstY.Estructura>();
+
+        var funciones =
+                new ArrayList<AstY.Funcion>();
+
+        var leidos =
+                new java.util.HashSet<Path>();
+
+        Path carpeta =
+                archivo.toAbsolutePath().getParent();
 
         for (var entrada : programa.importaciones()) {
             String ruta = entrada.ruta();
+
             int punto = ruta.lastIndexOf('.');
+
             var posicion = entrada.posicion();
 
             if (punto <= 0) {
-                agregarError(posicion.linea(), posicion.columna(),
-                        "Importacion invalida: " + ruta);
+                agregarError(
+                        posicion.linea(),
+                        posicion.columna(),
+                        "Importacion invalida: " + ruta
+                );
+
                 continue;
             }
 
             String extension = ruta.substring(punto);
-            if (!extension.equals(".y") && !extension.equals(".z")) {
-                agregarError(posicion.linea(), posicion.columna(),
-                        "Extension de importacion invalida: " + ruta);
+
+            if (!extension.equals(".y")
+                    && !extension.equals(".z")) {
+                agregarError(
+                        posicion.linea(),
+                        posicion.columna(),
+                        "Extension de importacion invalida: "
+                                + ruta
+                );
+
                 continue;
             }
 
-            String relativo = ruta.substring(0, punto).replace('.', '/') + extension;
-            Path destino = carpeta.resolve(relativo).normalize();
+            String relativo = ruta.substring(0, punto)
+                    .replace('.', '/')
+                    + extension;
+
+            Path destino = carpeta
+                    .resolve(relativo)
+                    .normalize();
 
             if (!leidos.add(destino)) {
                 continue;
             }
 
             if (!java.nio.file.Files.isRegularFile(destino)) {
-                agregarError(posicion.linea(), posicion.columna(),
-                        "Archivo importado inexistente: " + ruta);
+                agregarError(
+                        posicion.linea(),
+                        posicion.columna(),
+                        "Archivo importado inexistente: " + ruta
+                );
+
                 continue;
             }
 
             if (extension.equals(".y")) {
                 try {
-                    String codigoY = java.nio.file.Files.readString(destino);
-                    var programaY = (AstY.ProgramaY) construirAst(
-                            destino, codigoY
+                    String codigoY =
+                            java.nio.file.Files.readString(destino);
+
+                    var programaY =
+                            (AstY.ProgramaY) construirAst(
+                                    destino,
+                                    codigoY
+                            );
+
+                    estructuras.addAll(
+                            programaY.estructuras()
                     );
 
-                    estructuras.addAll(programaY.estructuras());
+                    funciones.addAll(
+                            programaY.funciones()
+                    );
 
-                    for (var funcion : programaY.funciones()) {
-
-                        if (!analizador.registrarFuncionY(
-                                funcion,
-                                posicion
-                        )) {
-                            agregarError(
-                                    posicion.linea(),
-                                    posicion.columna(),
-                                    "Funcion importada duplicada: "
-                                            + funcion.nombre()
-                            );
-                        }
-                    }
-                } catch (java.io.IOException | RuntimeException ex) {
-                    agregarError(posicion.linea(), posicion.columna(),
-                            "Error al cargar " + ruta + ": " + mensaje(ex));
+                } catch (java.io.IOException
+                         | RuntimeException ex) {
+                    agregarError(
+                            posicion.linea(),
+                            posicion.columna(),
+                            "Error al cargar "
+                                    + ruta
+                                    + ": "
+                                    + mensaje(ex)
+                    );
                 }
+
             } else {
                 try {
-                    var z = (AstZ.ProgramaZ) construirAst(destino, java.nio.file.Files.readString(destino));
+                    var z = (AstZ.ProgramaZ) construirAst(
+                            destino,
+                            java.nio.file.Files.readString(destino)
+                    );
+
                     if (!analizador.registrarClaseZ(z)) {
-                        agregarError(posicion.linea(), posicion.columna(), "Clase importada duplicada: " + z.clase().nombre());
+                        agregarError(
+                                posicion.linea(),
+                                posicion.columna(),
+                                "Clase importada duplicada: "
+                                        + z.clase().nombre()
+                        );
+
                     } else {
                         copiarTiposZImportados(z);
                     }
-                } catch (java.io.IOException | RuntimeException ex) {
-                    agregarError(posicion.linea(), posicion.columna(), "Error al cargar " + ruta + ": " + mensaje(ex));
+
+                } catch (java.io.IOException
+                         | RuntimeException ex) {
+                    agregarError(
+                            posicion.linea(),
+                            posicion.columna(),
+                            "Error al cargar "
+                                    + ruta
+                                    + ": "
+                                    + mensaje(ex)
+                    );
                 }
             }
         }
 
-        var tablaImportada = analizador.obtenerTablaTipos();
-        for (var error : tablaImportada.registrarEstructurasImportadas(estructuras)) {
-            agregarError(error.linea(), error.columna(), error.descripcion());
+        var tablaImportada =
+                analizador.obtenerTablaTipos();
+
+        for (var error : tablaImportada
+                .registrarEstructurasImportadas(estructuras)) {
+
+            agregarError(
+                    error.linea(),
+                    error.columna(),
+                    error.descripcion()
+            );
+        }
+
+        analizador.registrarFuncionesY(funciones);
+
+        for (var error : analizador.obtenerErrores()) {
+            agregarError(
+                    error.linea(),
+                    error.columna(),
+                    error.descripcion()
+            );
+        }
+
+        if (!funciones.isEmpty()) {
+            var verificador = new AnalizadorRetornosY(tablaImportada);
+            verificador.analizarPrograma(
+                    new AstY.ProgramaY(
+                            estructuras,
+                            funciones,
+                            programa.posicion()
+                    )
+            );
+
+            for (var error : verificador.obtenerErrores()) {
+                agregarError(
+                        error.linea(),
+                        error.columna(),
+                        error.descripcion()
+                );
+            }
         }
 
         copiarCampos(tablaImportada);
-
-        if (!errores.isEmpty()) {
-            terminar("Pig");
-            return;
-        }
-
         analizador.analizar(programa);
 
-        for (var simbolo : analizador.obtenerTablaSimbolos().obtenerSimbolos()) {
+        for (var simbolo : analizador
+                .obtenerTablaSimbolos()
+                .obtenerSimbolos()) {
+
             agregarSimbolo(
                     simbolo.nombre(),
                     String.valueOf(simbolo.tipoDeclarado()),
@@ -200,7 +335,11 @@ public final class AnalisisEditor {
         }
 
         for (var error : analizador.obtenerErrores()) {
-            agregarError(error.linea(), error.columna(), error.descripcion());
+            agregarError(
+                    error.linea(),
+                    error.columna(),
+                    error.descripcion()
+            );
         }
 
         terminar("Pig");
@@ -208,19 +347,30 @@ public final class AnalisisEditor {
 
     private void revisarY(AstY.ProgramaY programa) {
         var tabla = new TablaTipos();
-        var erroresRegistro = tabla.registrarEstructurasY(programa);
+
+        var erroresRegistro =
+                tabla.registrarEstructurasY(programa);
 
         for (var error : erroresRegistro) {
-            agregarError(error.linea(), error.columna(), error.descripcion());
+            agregarError(
+                    error.linea(),
+                    error.columna(),
+                    error.descripcion()
+            );
         }
 
         if (erroresRegistro.isEmpty()) {
-            var analizador = new AnalizadorRetornosY(tabla);
+            var analizador =
+                    new AnalizadorRetornosY(tabla);
 
             try {
                 analizador.analizarPrograma(programa);
+
             } finally {
-                for (var simbolo : analizador.obtenerTablaSimbolos().obtenerSimbolos()) {
+                for (var simbolo : analizador
+                        .obtenerTablaSimbolos()
+                        .obtenerSimbolos()) {
+
                     agregarSimbolo(
                             simbolo.nombre(),
                             String.valueOf(simbolo.tipoDeclarado()),
@@ -232,11 +382,16 @@ public final class AnalisisEditor {
                 }
 
                 for (var error : analizador.obtenerErrores()) {
-                    agregarError(error.linea(), error.columna(), error.descripcion());
+                    agregarError(
+                            error.linea(),
+                            error.columna(),
+                            error.descripcion()
+                    );
                 }
 
                 copiarCampos(tabla);
             }
+
         } else {
             copiarCampos(tabla);
         }
@@ -244,17 +399,33 @@ public final class AnalisisEditor {
         terminar("Y");
     }
 
-    private void copiarTiposZImportados(AstZ.ProgramaZ programa) {
+    private void copiarTiposZImportados(
+            AstZ.ProgramaZ programa
+    ) {
         var clase = programa.clase();
+
         boolean tieneCampos = false;
+
         for (var miembro : clase.miembros()) {
             if (miembro instanceof AstZ.Atributo atributo) {
                 tieneCampos = true;
-                agregarTipo(clase.nombre(), atributo.nombre(), atributo.tipo(), atributo.posicion());
+
+                agregarTipo(
+                        clase.nombre(),
+                        atributo.nombre(),
+                        atributo.tipo(),
+                        atributo.posicion()
+                );
             }
         }
+
         if (!tieneCampos) {
-            agregarTipo(clase.nombre(), "", "", clase.posicion());
+            agregarTipo(
+                    clase.nombre(),
+                    "",
+                    "",
+                    clase.posicion()
+            );
         }
     }
 
@@ -269,15 +440,31 @@ public final class AnalisisEditor {
         }
     }
 
-    private void registrarZ(Path archivo, AstZ.ProgramaZ programa) {
+    private void registrarZ(
+            Path archivo,
+            AstZ.ProgramaZ programa
+    ) {
         var clase = programa.clase();
-        String paquete = programa.paquete() == null ? "" : programa.paquete().nombre();
-        String ambito = paquete.isEmpty() ? "GLOBAL" : paquete;
+
+        String paquete = programa.paquete() == null
+                ? ""
+                : programa.paquete().nombre();
+
+        String ambito = paquete.isEmpty()
+                ? "GLOBAL"
+                : paquete;
+
         String nombreClase = paquete.isEmpty()
                 ? clase.nombre()
                 : paquete + "." + clase.nombre();
 
-        simboloZ(clase.nombre(), nombreClase, "CLASE", ambito, clase);
+        simboloZ(
+                clase.nombre(),
+                nombreClase,
+                "CLASE",
+                ambito,
+                clase
+        );
 
         boolean tieneCampos = false;
 
@@ -299,7 +486,10 @@ public final class AnalisisEditor {
                         nombreClase,
                         atributo
                 );
-            } else if (miembro instanceof AstZ.Constructor constructor) {
+
+            } else if (miembro
+                    instanceof AstZ.Constructor constructor) {
+
                 simboloZ(
                         constructor.nombre(),
                         nombreClase,
@@ -314,6 +504,7 @@ public final class AnalisisEditor {
                         constructor.parametros(),
                         constructor.bloque()
                 );
+
             } else if (miembro instanceof AstZ.Metodo metodo) {
                 simboloZ(
                         metodo.nombre(),
@@ -333,12 +524,24 @@ public final class AnalisisEditor {
         }
 
         if (!tieneCampos) {
-            agregarTipo(nombreClase, "", "", clase.posicion());
+            agregarTipo(
+                    nombreClase,
+                    "",
+                    "",
+                    clase.posicion()
+            );
         }
 
-        for (var error : new semantico.AnalizadorSemanticoZ().analizar(programa, archivo)) {
-            agregarError(error.linea(), error.columna(), error.descripcion());
+        for (var error : new semantico.AnalizadorSemanticoZ()
+                .analizar(programa, archivo)) {
+
+            agregarError(
+                    error.linea(),
+                    error.columna(),
+                    error.descripcion()
+            );
         }
+
         terminar("Z");
     }
 
@@ -352,7 +555,12 @@ public final class AnalisisEditor {
                 .map(AstZ.Parametro::tipo)
                 .collect(Collectors.joining(", "));
 
-        String ambito = clase + "/" + nombre + "(" + firma + ")";
+        String ambito = clase
+                + "/"
+                + nombre
+                + "("
+                + firma
+                + ")";
 
         for (var parametro : parametros) {
             simboloZ(
@@ -369,28 +577,54 @@ public final class AnalisisEditor {
         }
     }
 
-    private void registrarLocales(Ast.Nodo nodo, String ambito) {
+    private void registrarLocales(
+            Ast.Nodo nodo,
+            String ambito
+    ) {
         if (nodo instanceof AstZ.Instruccion instruccion) {
-            registrarLocales(instruccion.contenido(), ambito);
+            registrarLocales(
+                    instruccion.contenido(),
+                    ambito
+            );
+
         } else if (nodo instanceof Ast.Bloque bloque) {
-            String interior = subambito(ambito, "bloque", bloque);
+            String interior = subambito(
+                    ambito,
+                    "bloque",
+                    bloque
+            );
 
             for (var sentencia : bloque.sentencias()) {
                 registrarLocales(sentencia, interior);
             }
+
         } else if (nodo instanceof AstZ.Rama rama) {
             String etiqueta = rama.etiqueta();
 
             if (etiqueta.startsWith("Declaracion ")
                     && !rama.hijos().isEmpty()
-                    && rama.hijos().get(0) instanceof AstZ.Rama tipo) {
-                String nombre = etiqueta.substring("Declaracion ".length());
-                simboloZ(nombre, tipo.etiqueta(), "VARIABLE", ambito, rama);
+                    && rama.hijos().getFirst()
+                    instanceof AstZ.Rama tipo) {
+
+                String nombre = etiqueta.substring(
+                        "Declaracion ".length()
+                );
+
+                simboloZ(
+                        nombre,
+                        tipo.etiqueta(),
+                        "VARIABLE",
+                        ambito,
+                        rama
+                );
+
                 return;
             }
 
             String interior = switch (etiqueta) {
-                case "for", "switch" -> subambito(ambito, etiqueta, rama);
+                case "for", "switch" ->
+                        subambito(ambito, etiqueta, rama);
+
                 default -> ambito;
             };
 
@@ -400,11 +634,20 @@ public final class AnalisisEditor {
         }
     }
 
-    private static String subambito(String padre, String nombre, Ast.Nodo nodo) {
+    private static String subambito(
+            String padre,
+            String nombre,
+            Ast.Nodo nodo
+    ) {
         var posicion = nodo.posicion();
 
-        return padre + "/" + nombre + "@"
-                + posicion.linea() + ":" + posicion.columna();
+        return padre
+                + "/"
+                + nombre
+                + "@"
+                + posicion.linea()
+                + ":"
+                + posicion.columna();
     }
 
     private void simboloZ(
@@ -415,7 +658,15 @@ public final class AnalisisEditor {
             Ast.Nodo nodo
     ) {
         var posicion = nodo.posicion();
-        agregarSimbolo(nombre, tipo, categoria, ambito, posicion.linea(), posicion.columna());
+
+        agregarSimbolo(
+                nombre,
+                tipo,
+                categoria,
+                ambito,
+                posicion.linea(),
+                posicion.columna()
+        );
     }
 
     private void agregarSimbolo(
@@ -426,14 +677,16 @@ public final class AnalisisEditor {
             int linea,
             int columna
     ) {
-        simbolos.add(List.of(
-                nombre,
-                tipo,
-                categoria,
-                ambito,
-                String.valueOf(linea),
-                String.valueOf(columna)
-        ));
+        simbolos.add(
+                List.of(
+                        nombre,
+                        tipo,
+                        categoria,
+                        ambito,
+                        String.valueOf(linea),
+                        String.valueOf(columna)
+                )
+        );
     }
 
     private void agregarTipo(
@@ -442,33 +695,46 @@ public final class AnalisisEditor {
             String tipo,
             Ast.Posicion posicion
     ) {
-        tipos.add(List.of(
-                estructura,
-                campo,
-                tipo,
-                String.valueOf(posicion.linea()),
-                String.valueOf(posicion.columna())
-        ));
+        tipos.add(
+                List.of(
+                        estructura,
+                        campo,
+                        tipo,
+                        String.valueOf(posicion.linea()),
+                        String.valueOf(posicion.columna())
+                )
+        );
     }
 
-    private void agregarError(int linea, int columna, String descripcion) {
-        errores.add(List.of(
-                String.valueOf(linea),
-                String.valueOf(columna),
-                descripcion
-        ));
+    private void agregarError(
+            int linea,
+            int columna,
+            String descripcion
+    ) {
+        errores.add(
+                List.of(
+                        String.valueOf(linea),
+                        String.valueOf(columna),
+                        descripcion
+                )
+        );
     }
 
     private void terminar(String lenguaje) {
         estado = errores.isEmpty()
-                ? lenguaje + ": analisis semantico completado sin errores."
-                : lenguaje + ": errores semanticos encontrados: " + errores.size();
+                ? lenguaje
+                + ": analisis semantico completado "
+                + "sin errores."
+                : lenguaje
+                + ": errores semanticos encontrados: "
+                + errores.size();
     }
 
-    static String mensaje(Throwable ex) {
-        String texto = ex.getMessage();
+    static String mensaje(Throwable excepcion) {
+        String texto = excepcion.getMessage();
+
         return texto == null || texto.isBlank()
-                ? ex.getClass().getSimpleName()
+                ? excepcion.getClass().getSimpleName()
                 : texto;
     }
 }

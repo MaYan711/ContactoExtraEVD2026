@@ -109,8 +109,9 @@ public final class PigAstBuilder extends PigLatinParserBaseVisitor<Nodo> {
                     nombre, TipoDato.desdePig(tipo.getText()), expr(valor), p);
         String base = nombres.getFirst().getText();
         if (args != null) {
-            // Sin tipo explicito se conserva la ausencia del tipo.
-            String declarado = nombres.size() == 2 ? nombres.get(1).getText() : null;
+            String declarado = nombres.size() == 2
+                    ? nombres.get(1).getText()
+                    : base;
             var nuevo = new Nuevo(base, argumentos(args), pos(novus.getSymbol()));
             return new VariableNominal(nombre, declarado, nuevo, p);
         }

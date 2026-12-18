@@ -1,36 +1,48 @@
 package semantico;
 
 import ast.Ast;
-import ast.y.AstY;
 import ast.z.AstZ;
+import ast.y.AstY;
+
+import java.util.*;
+
 import semantico.errores.ErrorSemantico;
 import semantico.simbolos.CategoriaSimbolo;
+import semantico.simbolos.Simbolo;
 import semantico.simbolos.TablaSimbolos;
-import semantico.tipos.DimensionesY;
 import semantico.tipos.TablaTipos;
 import semantico.tipos.TipoDato;
 
-import java.math.BigInteger;
-import java.util.*;
-
 public final class AnalizadorSemantico {
-
-    private int profundidadCiclos;
-
-    private final Map<String, AstZ.ProgramaZ> clasesZ =
-            new LinkedHashMap<>();
 
     private final Map<String, AstY.Funcion> funcionesY =
             new LinkedHashMap<>();
 
-    private final Map<String, Ast.Posicion> posicionesImportacionY =
+    private final Map<String, AstZ.ProgramaZ> clasesZ =
             new LinkedHashMap<>();
 
     private final TablaTipos tablaTipos = new TablaTipos();
 
     private TablaSimbolos tablaSimbolos = new TablaSimbolos();
 
-    private final List<ErrorSemantico> errores = new ArrayList<>();
+    private final List<ErrorSemantico> errores =
+            new ArrayList<>();
+
+    private int profundidadCiclos;
+
+    public void registrarFuncionesY(List<AstY.Funcion> funciones) {
+        for (var funcion : funciones) {
+            if (funcionesY.putIfAbsent(
+                    funcion.nombre(), funcion
+            ) != null) {
+                registrarError(
+                        "Funcion importada duplicada: "
+                                + funcion.nombre(),
+                        funcion.posicion()
+                );
+            }
+        }
+    }
 
     public boolean registrarClaseZ(AstZ.ProgramaZ programa) {
         return clasesZ.putIfAbsent(
@@ -39,31 +51,361 @@ public final class AnalizadorSemantico {
         ) == null;
     }
 
-    public boolean registrarFuncionY(
-            AstY.Funcion funcion,
-            Ast.Posicion posicionImportacion
+    private List<AstZ.ProgramaZ> jerarquia(String tipo) {
+        var lista = new ArrayList<AstZ.ProgramaZ>();
+        var vistos = new HashSet<String>();
+
+        while (tipo != null
+                && vistos.add(tipo)
+                && clasesZ.containsKey(tipo)) {
+
+            var programa = clasesZ.get(tipo);
+            lista.add(programa);
+            tipo = programa.clase().superclase();
+        }
+
+        return lista;
+    }
+
+    private TipoDato primitivo(String tipo) {
+        if (tipo == null) {
+            return TipoDato.ERROR;
+        }
+
+        if ("null".equals(tipo)) {
+            return TipoDato.NULO;
+        }
+
+        var tipoY = TipoDato.desdeY(tipo);
+
+        if (tipoY != TipoDato.ERROR) {
+            return tipoY;
+        }
+
+        var tipoZ = TipoDato.desdeZetariano(tipo);
+
+        if (tipoZ != TipoDato.ERROR) {
+            return tipoZ;
+        }
+
+        try {
+            return TipoDato.valueOf(tipo);
+        } catch (IllegalArgumentException ex) {
+            return TipoDato.ERROR;
+        }
+    }
+
+    private boolean compatible(
+            String esperado,
+            String recibido
     ) {
-        if (funcionesY.putIfAbsent(
-                funcion.nombre(), funcion
-        ) != null) {
+        if (esperado == null || recibido == null) {
             return false;
         }
 
-        posicionesImportacionY.put(
-                funcion.nombre(),
-                posicionImportacion
-        );
+        if (recibido.isEmpty()) {
+            return true;
+        }
 
-        return true;
+        if (esperado.equals(recibido)) {
+            return true;
+        }
+
+        if (clasesZ.containsKey(esperado)) {
+            return recibido.equals("null")
+                    || jerarquia(recibido).stream()
+                    .anyMatch(
+                            p -> p.clase().nombre().equals(esperado)
+                    );
+        }
+
+        var destino = primitivo(esperado);
+        var origen = primitivo(recibido);
+
+        return destino != TipoDato.ERROR
+                && origen != TipoDato.ERROR
+                && tablaTipos.esAsignable(destino, origen);
+    }
+
+    private String tipoExp(Ast.Expresion expresion) {
+        if (expresion instanceof Ast.Nulo) {
+            return "null";
+        }
+
+        if (expresion instanceof Ast.Nuevo nuevo) {
+            return nuevo(nuevo);
+        }
+
+        if (expresion instanceof Ast.Llamada llamada) {
+            String resultado = llamada(llamada);
+
+            if ("void".equals(resultado)) {
+                registrarError(
+                        "La funcion no devuelve un valor",
+                        llamada.posicion()
+                );
+
+                return "";
+            }
+
+            return resultado;
+        }
+
+        if (expresion instanceof Ast.Identificador
+                || expresion instanceof Ast.Campo
+                || expresion instanceof Ast.Indice) {
+
+            return tipoAcceso(expresion);
+        }
+
+        var tipo = analizarExpresion(expresion);
+
+        return tipo == TipoDato.ERROR ? "" : tipo.name();
+    }
+
+    private int costo(
+            List<AstZ.Parametro> parametros,
+            List<String> argumentos
+    ) {
+        if (parametros.size() != argumentos.size()) {
+            return -1;
+        }
+
+        int costo = 0;
+
+        for (int i = 0; i < parametros.size(); i++) {
+            String esperado = parametros.get(i).tipo();
+            String recibido = argumentos.get(i);
+
+            if (!compatible(esperado, recibido)) {
+                return -1;
+            }
+
+            if (!esperado.equals(recibido)
+                    && !(primitivo(esperado) != TipoDato.ERROR
+                    && primitivo(esperado) == primitivo(recibido))) {
+
+                costo++;
+            }
+        }
+
+        return costo;
+    }
+
+    private String nuevo(Ast.Nuevo nuevo) {
+        var argumentos = nuevo.argumentos()
+                .stream()
+                .map(this::tipoExp)
+                .toList();
+
+        var programa = clasesZ.get(nuevo.clase());
+
+        if (programa == null) {
+            registrarError(
+                    "Clase no importada: " + nuevo.clase(),
+                    nuevo.posicion()
+            );
+
+            return "";
+        }
+
+        var constructores = programa.clase()
+                .miembros()
+                .stream()
+                .filter(AstZ.Constructor.class::isInstance)
+                .map(AstZ.Constructor.class::cast)
+                .toList();
+
+        if (constructores.isEmpty() && argumentos.isEmpty()) {
+            return nuevo.clase();
+        }
+
+        int mejor = Integer.MAX_VALUE;
+        int cantidad = 0;
+
+        for (var constructor : constructores) {
+            if (!"public".equals(constructor.acceso())) {
+                continue;
+            }
+
+            int actual = costo(
+                    constructor.parametros(),
+                    argumentos
+            );
+
+            if (actual >= 0 && actual <= mejor) {
+                if (actual < mejor) {
+                    cantidad = 0;
+                }
+
+                mejor = actual;
+                cantidad++;
+            }
+        }
+
+        if (cantidad != 1) {
+            registrarError(
+                    "Constructor incompatible, no accesible o ambiguo: "
+                            + nuevo.clase(),
+                    nuevo.posicion()
+            );
+
+            return "";
+        }
+
+        return nuevo.clase();
+    }
+
+    private String llamadaY(
+            Ast.Llamada llamada,
+            AstY.Funcion funcion
+    ) {
+        var argumentos = llamada.argumentos();
+        var parametros = funcion.parametros();
+
+        if (argumentos.size() != parametros.size()) {
+            registrarError(
+                    "La funcion " + funcion.nombre()
+                            + " espera " + parametros.size()
+                            + " argumentos y recibio "
+                            + argumentos.size(),
+                    llamada.posicion()
+            );
+        }
+
+        for (int i = 0; i < argumentos.size(); i++) {
+            var argumento = argumentos.get(i);
+            String recibido = tipoExp(argumento);
+
+            if (i >= parametros.size() || recibido.isEmpty()) {
+                continue;
+            }
+
+            var parametro = parametros.get(i);
+
+            boolean arreglo =
+                    parametro.forma() == AstY.Forma.ARREGLO;
+
+            boolean referencia = arreglo
+                    || parametro.forma() == AstY.Forma.ESTRUCTURA;
+
+            String esperado = parametro.tipo()
+                    + (arreglo ? "[]" : "");
+
+            boolean esReferencia =
+                    argumento instanceof Ast.Identificador
+                            || argumento instanceof Ast.Campo
+                            || argumento instanceof Ast.Indice;
+
+            if ((referencia
+                    && (!esReferencia
+                    || !esperado.equals(recibido)))
+                    || (!referencia
+                    && !compatible(esperado, recibido))) {
+
+                registrarError(
+                        "Argumento " + (i + 1)
+                                + " de " + funcion.nombre()
+                                + ": se esperaba " + esperado
+                                + " y se obtuvo " + recibido,
+                        argumento.posicion()
+                );
+            }
+        }
+
+        return funcion.tipoRetorno() == null
+                ? "void"
+                : funcion.tipoRetorno();
+    }
+
+    private String llamada(Ast.Llamada llamada) {
+        if (llamada.destino() instanceof Ast.Identificador id
+                && funcionesY.containsKey(id.nombre())) {
+
+            return llamadaY(
+                    llamada,
+                    funcionesY.get(id.nombre())
+            );
+        }
+
+        var argumentos = llamada.argumentos()
+                .stream()
+                .map(this::tipoExp)
+                .toList();
+
+        if (!(llamada.destino() instanceof Ast.Campo campo)) {
+            registrarError(
+                    "Llamada sin resolver",
+                    llamada.posicion()
+            );
+
+            return "";
+        }
+
+        String base = tipoExp(campo.base());
+
+        int mejor = Integer.MAX_VALUE;
+        int cantidad = 0;
+        String retorno = "";
+
+        var firmas = new HashSet<List<String>>();
+
+        for (var programa : jerarquia(base)) {
+            for (var miembro : programa.clase().miembros()) {
+                if (!(miembro instanceof AstZ.Metodo metodo)) {
+                    continue;
+                }
+
+                if (!metodo.nombre().equals(campo.nombre())) {
+                    continue;
+                }
+
+                if (!firmas.add(
+                        metodo.parametros()
+                                .stream()
+                                .map(AstZ.Parametro::tipo)
+                                .toList()
+                )) {
+                    continue;
+                }
+
+                if (!"public".equals(metodo.acceso())) {
+                    continue;
+                }
+
+                int actual = costo(
+                        metodo.parametros(),
+                        argumentos
+                );
+
+                if (actual >= 0 && actual <= mejor) {
+                    if (actual < mejor) {
+                        cantidad = 0;
+                    }
+
+                    mejor = actual;
+                    cantidad++;
+                    retorno = metodo.tipoRetorno();
+                }
+            }
+        }
+
+        if (cantidad != 1) {
+            registrarError(
+                    "Metodo incompatible, no accesible o ambiguo: "
+                            + campo.nombre(),
+                    llamada.posicion()
+            );
+
+            return "";
+        }
+
+        return retorno;
     }
 
     public void analizar(Ast.ProgramaPig programa) {
-
-        errores.clear();
         profundidadCiclos = 0;
         tablaSimbolos = new TablaSimbolos();
-
-        validarFirmasY();
 
         for (var declaracion : programa.globales()) {
             analizarSentencia(declaracion);
@@ -80,522 +422,16 @@ public final class AnalizadorSemantico {
         }
     }
 
-    private TipoDato primitivo(String tipo) {
-
-        if (tipo == null || tipo.isEmpty()) {
-            return TipoDato.ERROR;
-        }
-
-        if (tipo.equals("null")) {
-            return TipoDato.NULO;
-        }
-
-        var pig = TipoDato.desdePig(tipo);
-
-        if (pig != TipoDato.ERROR) {
-            return pig;
-        }
-
-        var y = TipoDato.desdeY(tipo);
-
-        if (y != TipoDato.ERROR) {
-            return y;
-        }
-
-        var z = TipoDato.desdeZetariano(tipo);
-
-        if (z != TipoDato.ERROR) {
-            return z;
-        }
-
-        try {
-            return TipoDato.valueOf(tipo);
-        } catch (IllegalArgumentException ex) {
-            return TipoDato.ERROR;
-        }
-    }
-
-    private String normalizarTipoY(String tipo) {
-
-        if (tipo == null || tipo.isEmpty()) {
-            return "";
-        }
-
-        int indice = tipo.indexOf('[');
-
-        String base = indice < 0
-                ? tipo
-                : tipo.substring(0, indice);
-
-        String dimensiones = indice < 0
-                ? ""
-                : tipo.substring(indice);
-
-        String nombre = switch (primitivo(base)) {
-            case ENTERO -> "entero";
-            case DECIMAL -> "flotante";
-            case CADENA -> "cadena";
-            case CARACTER -> "caracter";
-            case BOOLEANO -> "bool";
-            case VACIO -> "void";
-            case NULO -> "null";
-            default -> base;
-        };
-
-        return nombre + dimensiones;
-    }
-
-    private boolean compatible(
-            String esperado,
-            String recibido
-    ) {
-
-        if (esperado == null || recibido == null) {
-            return false;
-        }
-
-        if (esperado.isEmpty() || recibido.isEmpty()) {
-            return false;
-        }
-
-        if (normalizarTipoY(esperado)
-                .equals(normalizarTipoY(recibido))) {
-            return true;
-        }
-
-        if (esperado.endsWith("[]")
-                || recibido.endsWith("[]")) {
-            return recibido.equals("null")
-                    && esperado.endsWith("[]");
-        }
-
-        if (clasesZ.containsKey(esperado)) {
-
-            if (recibido.equals("null")) {
-                return true;
-            }
-
-            return jerarquia(recibido)
-                    .stream()
-                    .anyMatch(p ->
-                            p.clase().nombre().equals(esperado)
-                    );
-        }
-
-        if (tablaTipos.existeTipoY(esperado)
-                && primitivo(esperado) == TipoDato.ERROR
-                && recibido.equals("null")) {
-            return true;
-        }
-
-        var destino = primitivo(esperado);
-        var origen = primitivo(recibido);
-
-        return destino != TipoDato.ERROR
-                && origen != TipoDato.ERROR
-                && tablaTipos.esAsignable(destino, origen);
-    }
-
-    private List<AstZ.ProgramaZ> jerarquia(String tipo) {
-
-        var lista = new ArrayList<AstZ.ProgramaZ>();
-        var vistos = new HashSet<String>();
-
-        while (tipo != null
-                && vistos.add(tipo)
-                && clasesZ.containsKey(tipo)) {
-
-            var programa = clasesZ.get(tipo);
-
-            lista.add(programa);
-            tipo = programa.clase().superclase();
-        }
-
-        return lista;
-    }
-
-    private void validarFirmasY() {
-
-        for (var funcion : funcionesY.values()) {
-
-            var posicion =
-                    posicionesImportacionY.get(
-                            funcion.nombre()
-                    );
-
-            String retorno = funcion.tipoRetorno();
-
-            if (retorno != null
-                    && !tablaTipos.existeTipoY(retorno)) {
-
-                registrarError(
-                        "Tipo de retorno desconocido en "
-                                + funcion.nombre()
-                                + ": " + retorno,
-                        posicion
-                );
-            }
-
-            for (var parametro : funcion.parametros()) {
-
-                if (!tablaTipos.existeTipoY(
-                        parametro.tipo()
-                )) {
-
-                    registrarError(
-                            "Tipo desconocido en parametro "
-                                    + parametro.nombre()
-                                    + " de " + funcion.nombre()
-                                    + ": " + parametro.tipo(),
-                            posicion
-                    );
-                }
-            }
-        }
-    }
-
-    private String tipoParametroY(
-            AstY.Parametro parametro
-    ) {
-
-        return parametro.tipo()
-                + (parametro.forma() == AstY.Forma.ARREGLO
-                ? "[]"
-                : "");
-    }
-
-    private String tipoExp(Ast.Expresion expresion) {
-
-        if (expresion instanceof Ast.Nulo) {
-            return "null";
-        }
-
-        if (expresion instanceof Ast.Nuevo nuevo) {
-            return nuevo(nuevo);
-        }
-
-        if (expresion instanceof Ast.Llamada llamada) {
-            return llamadaConValor(llamada);
-        }
-
-        if (expresion instanceof Ast.Identificador
-                || expresion instanceof Ast.Campo
-                || expresion instanceof Ast.Indice) {
-
-            return tipoAcceso(expresion);
-        }
-
-        TipoDato tipo = analizarExpresion(expresion);
-
-        return tipo == TipoDato.ERROR
-                ? ""
-                : tipo.name();
-    }
-
-    private int costo(
-            List<AstZ.Parametro> parametros,
-            List<String> argumentos
-    ) {
-
-        if (parametros.size() != argumentos.size()) {
-            return -1;
-        }
-
-        int costo = 0;
-
-        for (int i = 0; i < parametros.size(); i++) {
-
-            String esperado = parametros.get(i).tipo();
-            String obtenido = argumentos.get(i);
-
-            if (!compatible(esperado, obtenido)) {
-                return -1;
-            }
-
-            if (!normalizarTipoY(esperado)
-                    .equals(normalizarTipoY(obtenido))) {
-                costo++;
-            }
-        }
-
-        return costo;
-    }
-
-    private String nuevo(Ast.Nuevo nuevo) {
-
-        var argumentos = nuevo.argumentos()
-                .stream()
-                .map(this::tipoExp)
-                .toList();
-
-        var programa = clasesZ.get(nuevo.clase());
-
-        if (programa == null) {
-
-            registrarError(
-                    "Clase no importada: " + nuevo.clase(),
-                    nuevo.posicion()
-            );
-
-            return "";
-        }
-
-        var constructores = programa.clase()
-                .miembros()
-                .stream()
-                .filter(AstZ.Constructor.class::isInstance)
-                .map(AstZ.Constructor.class::cast)
-                .toList();
-
-        if (constructores.isEmpty()
-                && argumentos.isEmpty()) {
-            return nuevo.clase();
-        }
-
-        int mejor = Integer.MAX_VALUE;
-        int cantidad = 0;
-
-        for (var constructor : constructores) {
-
-            if (!"public".equals(constructor.acceso())) {
-                continue;
-            }
-
-            int costo = costo(
-                    constructor.parametros(),
-                    argumentos
-            );
-
-            if (costo >= 0 && costo <= mejor) {
-
-                if (costo < mejor) {
-                    cantidad = 0;
-                }
-
-                mejor = costo;
-                cantidad++;
-            }
-        }
-
-        if (cantidad != 1) {
-
-            registrarError(
-                    "Constructor incompatible, no accesible o ambiguo: "
-                            + nuevo.clase(),
-                    nuevo.posicion()
-            );
-
-            return "";
-        }
-
-        return nuevo.clase();
-    }
-
-    private String llamada(Ast.Llamada llamada) {
-
-        if (llamada.destino() instanceof Ast.Identificador id) {
-            return llamadaFuncionY(id, llamada);
-        }
-
-        if (!(llamada.destino() instanceof Ast.Campo campo)) {
-
-            registrarError(
-                    "Llamada sin resolver",
-                    llamada.posicion()
-            );
-
-            return "";
-        }
-
-        String base = tipoExp(campo.base());
-
-        var argumentos = llamada.argumentos()
-                .stream()
-                .map(this::tipoExp)
-                .toList();
-
-        if (base.isEmpty()) {
-            return "";
-        }
-
-        int mejor = Integer.MAX_VALUE;
-        int cantidad = 0;
-        String retorno = "";
-
-        var firmas = new HashSet<List<String>>();
-
-        for (var programa : jerarquia(base)) {
-
-            for (var miembro : programa.clase().miembros()) {
-
-                if (!(miembro instanceof AstZ.Metodo metodo)) {
-                    continue;
-                }
-
-                if (!metodo.nombre().equals(campo.nombre())) {
-                    continue;
-                }
-
-                var firma = metodo.parametros()
-                        .stream()
-                        .map(AstZ.Parametro::tipo)
-                        .toList();
-
-                if (!firmas.add(firma)) {
-                    continue;
-                }
-
-                if (!"public".equals(metodo.acceso())) {
-                    continue;
-                }
-
-                int costo = costo(
-                        metodo.parametros(),
-                        argumentos
-                );
-
-                if (costo >= 0 && costo <= mejor) {
-
-                    if (costo < mejor) {
-                        cantidad = 0;
-                    }
-
-                    mejor = costo;
-                    cantidad++;
-                    retorno = metodo.tipoRetorno();
-                }
-            }
-        }
-
-        if (cantidad != 1) {
-
-            registrarError(
-                    "Metodo incompatible, no accesible o ambiguo: "
-                            + campo.nombre(),
-                    llamada.posicion()
-            );
-
-            return "";
-        }
-
-        return retorno;
-    }
-
-    private String llamadaFuncionY(
-            Ast.Identificador destino,
-            Ast.Llamada llamada
-    ) {
-
-        var funcion = funcionesY.get(destino.nombre());
-
-        if (funcion == null) {
-
-            registrarError(
-                    "Funcion no importada: " + destino.nombre(),
-                    destino.posicion()
-            );
-
-            return "";
-        }
-
-        var parametros = funcion.parametros();
-        var argumentos = llamada.argumentos();
-
-        if (parametros.size() != argumentos.size()) {
-
-            registrarError(
-                    "La funcion " + funcion.nombre()
-                            + " espera " + parametros.size()
-                            + " argumentos y recibio "
-                            + argumentos.size(),
-                    llamada.posicion()
-            );
-        }
-
-        for (int i = 0; i < argumentos.size(); i++) {
-
-            var argumento = argumentos.get(i);
-            String obtenido = tipoExp(argumento);
-
-            if (i >= parametros.size()
-                    || obtenido.isEmpty()) {
-                continue;
-            }
-
-            var parametro = parametros.get(i);
-
-            String esperado = tipoParametroY(parametro);
-
-            boolean referencia =
-                    parametro.forma() != AstY.Forma.VALOR;
-
-            if (referencia) {
-
-                boolean destinoValido =
-                        argumento instanceof Ast.Identificador
-                                || argumento instanceof Ast.Campo
-                                || argumento instanceof Ast.Indice;
-
-                boolean mismoTipo =
-                        normalizarTipoY(esperado).equals(
-                                normalizarTipoY(obtenido)
-                        );
-
-                if (!destinoValido || !mismoTipo) {
-
-                    registrarError(
-                            "Argumento " + (i + 1)
-                                    + ": se requiere referencia de tipo "
-                                    + esperado,
-                            argumento.posicion()
-                    );
-                }
-
-            } else if (!compatible(esperado, obtenido)) {
-
-                registrarError(
-                        "Argumento " + (i + 1)
-                                + " de " + funcion.nombre()
-                                + ": se esperaba " + esperado
-                                + " y se obtuvo " + obtenido,
-                        argumento.posicion()
-                );
-            }
-        }
-
-        return funcion.tipoRetorno() == null
-                ? "void"
-                : funcion.tipoRetorno();
-    }
-
-    private String llamadaConValor(Ast.Llamada llamada) {
-
-        String tipo = llamada(llamada);
-
-        if ("void".equals(tipo)) {
-
-            registrarError(
-                    "La funcion no devuelve un valor",
-                    llamada.posicion()
-            );
-
-            return "";
-        }
-
-        return tipo;
-    }
-
     private void analizarSentencia(Ast.Sentencia sentencia) {
-
         switch (sentencia) {
 
             case Ast.Arreglo arreglo ->
                     registrarArreglo(arreglo);
 
             case Ast.Escritura escritura -> {
-
-                String destino =
-                        tipoAcceso(escritura.destino());
+                String destino = tipoAcceso(
+                        escritura.destino()
+                );
 
                 if (!destino.isEmpty()) {
                     validarValorImportado(
@@ -611,11 +447,10 @@ public final class AnalizadorSemantico {
                     llamada(llamada);
 
             case Ast.Lectura lectura -> {
-
                 if (lectura.destino() != null) {
-
-                    String destino =
-                            tipoAcceso(lectura.destino());
+                    String destino = tipoAcceso(
+                            lectura.destino()
+                    );
 
                     if (!destino.isEmpty()
                             && primitivo(destino) == TipoDato.ERROR) {
@@ -630,9 +465,7 @@ public final class AnalizadorSemantico {
             }
 
             case Ast.Interrupcion interrupcion -> {
-
                 if (profundidadCiclos == 0) {
-
                     registrarError(
                             interrupcion.palabra()
                                     + " fuera de ciclo",
@@ -660,7 +493,6 @@ public final class AnalizadorSemantico {
                     analizarSi(condicional);
 
             case Ast.Mientras ciclo -> {
-
                 verificarCondicion(ciclo.condicion());
 
                 analizarCuerpoCiclo(
@@ -670,7 +502,6 @@ public final class AnalizadorSemantico {
             }
 
             case Ast.HacerMientras ciclo -> {
-
                 analizarCuerpoCiclo(
                         "facere",
                         ciclo.cuerpo()
@@ -686,8 +517,7 @@ public final class AnalizadorSemantico {
                     analizarCambio(cambio);
 
             default -> throw new UnsupportedOperationException(
-                    "Sentencia pendiente de analizar: "
-                            + sentencia.getClass().getSimpleName()
+                    "Sentencia pendiente de analizar"
             );
         }
     }
@@ -695,15 +525,14 @@ public final class AnalizadorSemantico {
     private void analizarNominal(
             Ast.VariableNominal variable
     ) {
-
         var posicion = variable.posicion();
 
         if (tablaSimbolos.existeEnAmbitoActual(
                 variable.nombre()
         )) {
-
             registrarError(
-                    "Variable duplicada: " + variable.nombre(),
+                    "Variable duplicada: "
+                            + variable.nombre(),
                     posicion
             );
 
@@ -722,7 +551,6 @@ public final class AnalizadorSemantico {
         }
 
         if (variable.inicializador() != null) {
-
             validarValorImportado(
                     variable.tipo(),
                     List.of(),
@@ -743,15 +571,12 @@ public final class AnalizadorSemantico {
 
     private void validarValorImportado(
             String tipo,
-            List<Optional<BigInteger>> dimensiones,
+            List<Optional<java.math.BigInteger>> dimensiones,
             Ast.Expresion valor,
             String nombre
     ) {
-
         if (!dimensiones.isEmpty()) {
-
             if (!(valor instanceof Ast.Inicializador lista)) {
-
                 registrarError(
                         "Se esperaba un arreglo para " + nombre,
                         valor.posicion()
@@ -760,9 +585,9 @@ public final class AnalizadorSemantico {
                 return;
             }
 
-            var longitud = dimensiones.get(0);
+            var longitud = dimensiones.getFirst();
 
-            var cantidad = BigInteger.valueOf(
+            var cantidad = java.math.BigInteger.valueOf(
                     lista.elementos().size()
             );
 
@@ -779,11 +604,11 @@ public final class AnalizadorSemantico {
             }
 
             for (var elemento : lista.elementos()) {
-
                 validarValorImportado(
                         tipo,
                         dimensiones.subList(
-                                1, dimensiones.size()
+                                1,
+                                dimensiones.size()
                         ),
                         elemento,
                         nombre
@@ -794,11 +619,43 @@ public final class AnalizadorSemantico {
         }
 
         if (clasesZ.containsKey(tipo)) {
-
             String obtenido = tipoExp(valor);
 
             if (!obtenido.isEmpty()
                     && !compatible(tipo, obtenido)) {
+                registrarError(
+                        "Para " + nombre
+                                + " se esperaba " + tipo
+                                + " y se obtuvo " + obtenido,
+                        valor.posicion()
+                );
+            }
+
+            return;
+        }
+
+        var esperado = primitivo(tipo);
+
+        if (esperado != TipoDato.ERROR) {
+            if (valor instanceof Ast.Inicializador) {
+                registrarError(
+                        "Se esperaba " + tipo
+                                + " para " + nombre,
+                        valor.posicion()
+                );
+
+                return;
+            }
+
+            String declarado = tipoExp(valor);
+
+            var obtenido = primitivo(declarado);
+
+            if (!declarado.isEmpty()
+                    && !tablaTipos.esAsignable(
+                    esperado,
+                    obtenido
+            )) {
 
                 registrarError(
                         "Para " + nombre
@@ -811,32 +668,22 @@ public final class AnalizadorSemantico {
             return;
         }
 
-        TipoDato esperado = primitivo(tipo);
+        if (valor instanceof Ast.Identificador id) {
+            var simbolo = tablaSimbolos.buscar(id.nombre());
 
-        if (esperado != TipoDato.ERROR) {
-
-            if (valor instanceof Ast.Inicializador) {
-
+            if (simbolo.isEmpty()) {
+                registrarError(
+                        "Variable no declarada: "
+                                + id.nombre(),
+                        id.posicion()
+                );
+            } else if (!tipo.equals(
+                    simbolo.get().tipoDeclarado()
+            )) {
                 registrarError(
                         "Se esperaba " + tipo
                                 + " para " + nombre,
-                        valor.posicion()
-                );
-
-                return;
-            }
-
-            String declarado = tipoExp(valor);
-
-            if (!declarado.isEmpty()
-                    && !compatible(tipo, declarado)) {
-
-                registrarError(
-                        "Para " + nombre
-                                + " se esperaba " + tipo
-                                + " y se obtuvo "
-                                + primitivo(declarado),
-                        valor.posicion()
+                        id.posicion()
                 );
             }
 
@@ -844,31 +691,25 @@ public final class AnalizadorSemantico {
         }
 
         if (!(valor instanceof Ast.Inicializador lista)) {
-
-            String obtenido = tipoExp(valor);
-
-            if (!obtenido.isEmpty()
-                    && !compatible(tipo, obtenido)) {
-
-                registrarError(
-                        "Se esperaba " + tipo
-                                + " para " + nombre,
-                        valor.posicion()
-                );
-            }
+            registrarError(
+                    "Se esperaba un inicializador de " + tipo,
+                    valor.posicion()
+            );
 
             return;
         }
 
         var campos = tablaTipos.obtenerCampos()
                 .stream()
-                .filter(c -> c.estructura().equals(tipo))
+                .filter(
+                        campo -> campo.estructura().equals(tipo)
+                )
                 .toList();
 
         if (campos.size() != lista.elementos().size()) {
-
             registrarError(
-                    "Cantidad de campos incorrecta para " + tipo,
+                    "Cantidad de campos incorrecta para "
+                            + tipo,
                     valor.posicion()
             );
 
@@ -876,7 +717,6 @@ public final class AnalizadorSemantico {
         }
 
         for (int i = 0; i < campos.size(); i++) {
-
             var campo = campos.get(i);
 
             validarValorImportado(
@@ -889,7 +729,6 @@ public final class AnalizadorSemantico {
     }
 
     private void analizarPara(Ast.Para ciclo) {
-
         var posicion = ciclo.posicion();
 
         String ambito =
@@ -902,15 +741,10 @@ public final class AnalizadorSemantico {
         tablaSimbolos.entrarAmbito(ambito);
 
         try {
-
-            if (ciclo.inicio()
-                    instanceof Ast.Declaracion declaracion) {
-
+            if (ciclo.inicio() instanceof Ast.Declaracion declaracion) {
                 analizarSentencia(declaracion);
 
-            } else if (ciclo.inicio()
-                    instanceof Ast.Expresion expresion) {
-
+            } else if (ciclo.inicio() instanceof Ast.Expresion expresion) {
                 analizarExpresionDeCabecera(expresion);
             }
 
@@ -924,7 +758,6 @@ public final class AnalizadorSemantico {
             );
 
             if (ciclo.actualizacion() != null) {
-
                 analizarExpresionDeCabecera(
                         ciclo.actualizacion()
                 );
@@ -938,7 +771,6 @@ public final class AnalizadorSemantico {
     private void analizarExpresionDeCabecera(
             Ast.Expresion expresion
     ) {
-
         if (expresion instanceof Ast.Asignacion asignacion) {
             analizarAsignacion(asignacion);
         } else {
@@ -947,7 +779,6 @@ public final class AnalizadorSemantico {
     }
 
     private void analizarSi(Ast.Si condicional) {
-
         verificarCondicion(condicional.condicion());
 
         analizarBloque(
@@ -956,9 +787,10 @@ public final class AnalizadorSemantico {
         );
 
         for (var alternativa : condicional.alternativas()) {
-
             if (alternativa.condicion() != null) {
-                verificarCondicion(alternativa.condicion());
+                verificarCondicion(
+                        alternativa.condicion()
+                );
             }
 
             analizarBloque(
@@ -971,20 +803,15 @@ public final class AnalizadorSemantico {
     private void verificarCondicion(
             Ast.Expresion condicion
     ) {
-
         String declarado = tipoExp(condicion);
-
-        if (declarado.isEmpty()) {
-            return;
-        }
-
         TipoDato tipo = primitivo(declarado);
 
-        if (tipo != TipoDato.BOOLEANO) {
+        if (!declarado.isEmpty()
+                && tipo != TipoDato.BOOLEANO) {
 
             registrarError(
-                    "La condicion debe ser BOOLEANO y se obtuvo "
-                            + declarado,
+                    "La condición debe ser BOOLEANO y se obtuvo "
+                            + tipo,
                     condicion.posicion()
             );
         }
@@ -994,7 +821,6 @@ public final class AnalizadorSemantico {
             String nombre,
             Ast.Bloque bloque
     ) {
-
         profundidadCiclos++;
 
         try {
@@ -1008,19 +834,20 @@ public final class AnalizadorSemantico {
             String nombre,
             Ast.Bloque bloque
     ) {
-
         var posicion = bloque.posicion();
 
         String ambito =
                 tablaSimbolos.obtenerAmbitoActual()
-                        + "/" + nombre
-                        + "@" + posicion.linea()
-                        + ":" + posicion.columna();
+                        + "/"
+                        + nombre
+                        + "@"
+                        + posicion.linea()
+                        + ":"
+                        + posicion.columna();
 
         tablaSimbolos.entrarAmbito(ambito);
 
         try {
-
             for (var sentencia : bloque.sentencias()) {
                 analizarSentencia(sentencia);
             }
@@ -1033,11 +860,9 @@ public final class AnalizadorSemantico {
     private void analizarDeclaracion(
             Ast.DeclaracionVariable declaracion
     ) {
-
         if (tablaSimbolos.existeEnAmbitoActual(
                 declaracion.nombre()
         )) {
-
             registrarError(
                     "Variable duplicada: "
                             + declaracion.nombre(),
@@ -1048,19 +873,20 @@ public final class AnalizadorSemantico {
         }
 
         if (declaracion.inicializador() != null) {
+            String obtenido = tipoExp(
+                    declaracion.inicializador()
+            );
 
-            String obtenido =
-                    tipoExp(declaracion.inicializador());
+            TipoDato tipoValor = primitivo(obtenido);
 
             if (!obtenido.isEmpty()
-                    && !compatible(
-                    declaracion.tipo().name(),
-                    obtenido
+                    && !tablaTipos.esAsignable(
+                    declaracion.tipo(),
+                    tipoValor
             )) {
 
                 registrarError(
-                        "No se puede asignar "
-                                + primitivo(obtenido)
+                        "No se puede asignar " + tipoValor
                                 + " a una variable de tipo "
                                 + declaracion.tipo(),
                         declaracion.posicion()
@@ -1080,13 +906,31 @@ public final class AnalizadorSemantico {
     private void analizarAsignacion(
             Ast.Asignacion asignacion
     ) {
+        Optional<Simbolo> encontrado =
+                tablaSimbolos.buscar(asignacion.nombre());
 
-        var encontrado = tablaSimbolos.buscar(
-                asignacion.nombre()
+        if (encontrado.isPresent()
+                && clasesZ.containsKey(
+                encontrado.get().tipoDeclarado()
+        )) {
+
+            validarValorImportado(
+                    encontrado.get().tipoDeclarado(),
+                    List.of(),
+                    asignacion.valor(),
+                    asignacion.nombre()
+            );
+
+            return;
+        }
+
+        String obtenido = tipoExp(
+                asignacion.valor()
         );
 
-        if (encontrado.isEmpty()) {
+        TipoDato tipoValor = primitivo(obtenido);
 
+        if (encontrado.isEmpty()) {
             registrarError(
                     "Variable no declarada: "
                             + asignacion.nombre(),
@@ -1096,34 +940,21 @@ public final class AnalizadorSemantico {
             return;
         }
 
-        var simbolo = encontrado.get();
-
-        String esperado = simbolo.tipoDeclarado();
-
-        if (clasesZ.containsKey(esperado)) {
-
-            validarValorImportado(
-                    esperado,
-                    List.of(),
-                    asignacion.valor(),
-                    asignacion.nombre()
-            );
-
-            return;
-        }
-
-        String obtenido = tipoExp(asignacion.valor());
+        Simbolo simbolo = encontrado.get();
 
         if (!obtenido.isEmpty()
-                && !compatible(esperado, obtenido)) {
+                && !tablaTipos.esAsignable(
+                simbolo.tipo(),
+                tipoValor
+        )) {
 
             registrarError(
                     "Asignacion incompatible para "
                             + simbolo.nombre()
                             + ". Se esperaba "
-                            + esperado
+                            + simbolo.tipo()
                             + " y se obtuvo "
-                            + primitivo(obtenido),
+                            + tipoValor,
                     asignacion.posicion()
             );
         }
@@ -1132,17 +963,30 @@ public final class AnalizadorSemantico {
     private void analizarImpresion(
             Ast.Impresion impresion
     ) {
-
         for (var valor : impresion.valores()) {
-            tipoExp(valor);
+            analizarExpresion(valor);
         }
     }
 
     private TipoDato analizarExpresion(
             Ast.Expresion expresion
     ) {
-
         return switch (expresion) {
+
+            case Ast.Campo campo ->
+                    primitivo(tipoAcceso(campo));
+
+            case Ast.Nuevo nuevo ->
+                    primitivo(nuevo(nuevo));
+
+            case Ast.Nulo nulo ->
+                    TipoDato.NULO;
+
+            case Ast.Llamada llamada ->
+                    primitivo(llamada(llamada));
+
+            case Ast.Indice indice ->
+                    primitivo(tipoAcceso(indice));
 
             case Ast.Entero entero ->
                     TipoDato.ENTERO;
@@ -1159,23 +1003,8 @@ public final class AnalizadorSemantico {
             case Ast.Booleano booleano ->
                     TipoDato.BOOLEANO;
 
-            case Ast.Nulo nulo ->
-                    TipoDato.NULO;
-
             case Ast.Identificador identificador ->
-                    primitivo(tipoAcceso(identificador));
-
-            case Ast.Campo campo ->
-                    primitivo(tipoAcceso(campo));
-
-            case Ast.Indice indice ->
-                    primitivo(tipoAcceso(indice));
-
-            case Ast.Nuevo nuevo ->
-                    primitivo(nuevo(nuevo));
-
-            case Ast.Llamada llamada ->
-                    primitivo(llamadaConValor(llamada));
+                    analizarIdentificador(identificador);
 
             case Ast.OperacionBinaria binaria ->
                     analizarOperacionBinaria(binaria);
@@ -1186,23 +1015,8 @@ public final class AnalizadorSemantico {
             case Ast.Cambio cambio ->
                     analizarCambio(cambio);
 
-            case Ast.Asignacion asignacion -> {
-
-                analizarAsignacion(asignacion);
-
-                yield primitivo(
-                        tipoAcceso(
-                                new Ast.Identificador(
-                                        asignacion.nombre(),
-                                        asignacion.posicion()
-                                )
-                        )
-                );
-            }
-
             default -> throw new UnsupportedOperationException(
-                    "Expresion pendiente de analizar: "
-                            + expresion.getClass().getSimpleName()
+                    "Expresion pendiente de analizar"
             );
         };
     }
@@ -1210,18 +1024,17 @@ public final class AnalizadorSemantico {
     private void registrarArreglo(
             Ast.Arreglo arreglo
     ) {
-
         String base = switch (arreglo.tipo()) {
+
             case "numerus" -> "entero";
             case "decimalis" -> "flotante";
             case "textum" -> "cadena";
             case "littera" -> "caracter";
+
             default -> arreglo.tipo();
         };
 
-        if (!tablaTipos.existeTipoY(base)
-                && !clasesZ.containsKey(base)) {
-
+        if (!tablaTipos.existeTipoY(base)) {
             registrarError(
                     "Tipo desconocido: " + base,
                     arreglo.posicion()
@@ -1229,8 +1042,7 @@ public final class AnalizadorSemantico {
         }
 
         for (var dimension : arreglo.dimensiones()) {
-
-            if (primitivo(tipoExp(dimension))
+            if (analizarExpresion(dimension)
                     != TipoDato.ENTERO) {
 
                 registrarError(
@@ -1240,14 +1052,14 @@ public final class AnalizadorSemantico {
             }
         }
 
-        var dimensiones = DimensionesY.analizar(
-                arreglo.dimensiones(),
-                false,
-                errores
-        );
+        var dimensiones =
+                semantico.tipos.DimensionesY.analizar(
+                        arreglo.dimensiones(),
+                        false,
+                        errores
+                );
 
         if (arreglo.valores() != null) {
-
             validarValorImportado(
                     base,
                     dimensiones,
@@ -1256,19 +1068,18 @@ public final class AnalizadorSemantico {
             );
         }
 
-        boolean nuevo = tablaSimbolos.declarar(
+        if (!tablaSimbolos.declarar(
                 arreglo.nombre(),
-                primitivo(base),
+                TipoDato.ERROR,
                 CategoriaSimbolo.ARREGLO,
                 arreglo.posicion().linea(),
                 arreglo.posicion().columna(),
                 base + "[]".repeat(dimensiones.size())
-        );
-
-        if (!nuevo) {
+        )) {
 
             registrarError(
-                    "Variable duplicada: " + arreglo.nombre(),
+                    "Variable duplicada: "
+                            + arreglo.nombre(),
                     arreglo.posicion()
             );
         }
@@ -1277,9 +1088,7 @@ public final class AnalizadorSemantico {
     private String tipoAcceso(
             Ast.Expresion expresion
     ) {
-
         if (expresion instanceof Ast.Identificador id) {
-
             var encontrado = tablaSimbolos.buscar(
                     id.nombre()
             );
@@ -1289,32 +1098,27 @@ public final class AnalizadorSemantico {
             }
 
             registrarError(
-                    "Variable no declarada: " + id.nombre(),
+                    "Variable no declarada: "
+                            + id.nombre(),
                     id.posicion()
             );
 
         } else if (expresion instanceof Ast.Campo campo) {
-
             String base = tipoExp(campo.base());
 
-            if (base.isEmpty()) {
-                return "";
-            }
-
             if (clasesZ.containsKey(base)) {
-
                 for (var programa : jerarquia(base)) {
+                    for (var miembro : programa.clase().miembros()) {
 
-                    for (var miembro
-                            : programa.clase().miembros()) {
-
-                        if (miembro instanceof AstZ.Atributo a
-                                && a.nombre().equals(
+                        if (miembro instanceof AstZ.Atributo atributo
+                                && atributo.nombre().equals(
                                 campo.nombre()
                         )) {
 
-                            if ("public".equals(a.acceso())) {
-                                return a.tipo();
+                            if ("public".equals(
+                                    atributo.acceso()
+                            )) {
+                                return atributo.tipo();
                             }
 
                             registrarError(
@@ -1347,22 +1151,20 @@ public final class AnalizadorSemantico {
                 return atributo.get().tipoVisible();
             }
 
-            registrarError(
-                    "El tipo " + base
-                            + " no declara el campo "
-                            + campo.nombre(),
-                    campo.posicion()
-            );
+            if (!base.isEmpty()) {
+                registrarError(
+                        "El tipo " + base
+                                + " no declara el campo "
+                                + campo.nombre(),
+                        campo.posicion()
+                );
+            }
 
         } else if (expresion instanceof Ast.Indice indice) {
+            String base = tipoAcceso(indice.base());
 
-            String base = tipoExp(indice.base());
-
-            TipoDato tipoIndice = primitivo(
-                    tipoExp(indice.indice())
-            );
-
-            if (tipoIndice != TipoDato.ENTERO) {
+            if (analizarExpresion(indice.indice())
+                    != TipoDato.ENTERO) {
 
                 registrarError(
                         "Indice debe ser entero",
@@ -1378,7 +1180,6 @@ public final class AnalizadorSemantico {
             }
 
             if (!base.isEmpty()) {
-
                 registrarError(
                         "Se esperaba arreglo: " + base,
                         indice.posicion()
@@ -1392,10 +1193,9 @@ public final class AnalizadorSemantico {
     private TipoDato analizarCambio(
             Ast.Cambio cambio
     ) {
-
-        if (!(cambio.operando() instanceof Ast.Identificador)
-                && !(cambio.operando() instanceof Ast.Campo)
-                && !(cambio.operando() instanceof Ast.Indice)) {
+        if (!(cambio.operando() instanceof Ast.Identificador
+                || cambio.operando() instanceof Ast.Campo
+                || cambio.operando() instanceof Ast.Indice)) {
 
             registrarError(
                     "El operador " + cambio.operador()
@@ -1412,25 +1212,24 @@ public final class AnalizadorSemantico {
 
         TipoDato tipo = primitivo(declarado);
 
+        if (tipo == TipoDato.ERROR
+                && !declarado.isEmpty()) {
+
+            registrarError(
+                    "El operador " + cambio.operador()
+                            + " requiere un destino numerico",
+                    cambio.posicion()
+            );
+        }
+
         if (tipo == TipoDato.ERROR) {
-
-            if (!declarado.isEmpty()) {
-
-                registrarError(
-                        "El operador " + cambio.operador()
-                                + " requiere un destino numerico",
-                        cambio.posicion()
-                );
-            }
-
             return TipoDato.ERROR;
         }
 
         if (!tipo.esNumerico()) {
-
             registrarError(
                     "El operador " + cambio.operador()
-                            + " requiere una variable numerica; "
+                            + " requiere una variable numérica; "
                             + declarado
                             + " no es numerico",
                     cambio.posicion()
@@ -1442,16 +1241,36 @@ public final class AnalizadorSemantico {
         return tipo;
     }
 
+    private TipoDato analizarIdentificador(
+            Ast.Identificador identificador
+    ) {
+        Optional<Simbolo> encontrado =
+                tablaSimbolos.buscar(
+                        identificador.nombre()
+                );
+
+        if (encontrado.isEmpty()) {
+            registrarError(
+                    "Variable no declarada: "
+                            + identificador.nombre(),
+                    identificador.posicion()
+            );
+
+            return TipoDato.ERROR;
+        }
+
+        return encontrado.get().tipo();
+    }
+
     private TipoDato analizarOperacionBinaria(
             Ast.OperacionBinaria operacion
     ) {
-
-        TipoDato izquierdo = primitivo(
-                tipoExp(operacion.izquierda())
+        TipoDato izquierdo = analizarExpresion(
+                operacion.izquierda()
         );
 
-        TipoDato derecho = primitivo(
-                tipoExp(operacion.derecha())
+        TipoDato derecho = analizarExpresion(
+                operacion.derecha()
         );
 
         if (izquierdo == TipoDato.ERROR
@@ -1468,12 +1287,13 @@ public final class AnalizadorSemantico {
                 );
 
         if (resultado == TipoDato.ERROR) {
-
             registrarError(
                     "Operacion incompatible: "
                             + izquierdo
-                            + " " + operacion.operador()
-                            + " " + derecho,
+                            + " "
+                            + operacion.operador()
+                            + " "
+                            + derecho,
                     operacion.posicion()
             );
         }
@@ -1484,9 +1304,8 @@ public final class AnalizadorSemantico {
     private TipoDato analizarOperacionUnaria(
             Ast.OperacionUnaria operacion
     ) {
-
-        TipoDato operando = primitivo(
-                tipoExp(operacion.operando())
+        TipoDato operando = analizarExpresion(
+                operacion.operando()
         );
 
         if (operando == TipoDato.ERROR) {
@@ -1500,7 +1319,6 @@ public final class AnalizadorSemantico {
                 );
 
         if (resultado == TipoDato.ERROR) {
-
             registrarError(
                     "Operador "
                             + operacion.operador()
@@ -1517,7 +1335,6 @@ public final class AnalizadorSemantico {
             String descripcion,
             Ast.Posicion posicion
     ) {
-
         errores.add(
                 new ErrorSemantico(
                         descripcion,
