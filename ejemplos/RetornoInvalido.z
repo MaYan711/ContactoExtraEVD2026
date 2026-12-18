@@ -1,0 +1,10 @@
+public class RetornoInvalido {
+
+    public int calcular() {
+        return "hola";
+    }
+
+    public boolean verificar() {
+        return 25;
+    }
+}

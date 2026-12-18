@@ -1,0 +1,6 @@
+public class ConstructorInvalido {
+    public int probar() {
+        Producto producto = new Producto("hola");
+        return 1;
+    }
+}

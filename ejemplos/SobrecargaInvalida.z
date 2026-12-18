@@ -1,0 +1,10 @@
+public class SobrecargaInvalida {
+
+    public int calcular(int n) {
+        return n * 2;
+    }
+
+    public int calcular(int n) {
+        return n * 3;
+    }
+}

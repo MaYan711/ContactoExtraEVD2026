@@ -1,0 +1,7 @@
+public class PruebaObjetos {
+
+    public int probar() {
+        Animal animal = new Perro();
+        return animal.calcular(4);
+    }
+}

@@ -1,0 +1,9 @@
+public class Defensa {
+    public int calcular(int n) {
+        return n;
+    }
+
+    public int probar() {
+        return this.calcular(4);
+    }
+}

@@ -71,12 +71,18 @@ public final class TablaTipos {
             new LinkedHashMap<>();
 
     public List<ErrorSemantico> registrarEstructurasY(AstY.ProgramaY programa) {
+        return registrarEstructurasImportadas(programa.estructuras());
+    }
+
+    public List<ErrorSemantico> registrarEstructurasImportadas(
+            List<AstY.Estructura> definiciones
+    ) {
         estructuras.clear();
 
         var errores = new ArrayList<ErrorSemantico>();
         var aceptadas = new ArrayList<AstY.Estructura>();
 
-        for (var estructura : programa.estructuras()) {
+        for (var estructura : definiciones) {
             if (estructuras.putIfAbsent(
                     estructura.nombre(), new LinkedHashMap<>()) == null) {
                 aceptadas.add(estructura);

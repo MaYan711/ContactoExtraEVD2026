@@ -1,0 +1,12 @@
+public class Animal {
+    protected int edad = 5;
+    private int codigo = 100;
+
+    public int obtenerEdad() {
+        return edad;
+    }
+
+    public int calcular(int n) {
+        return n * 2;
+    }
+}

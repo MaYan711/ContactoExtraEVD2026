@@ -1,0 +1,5 @@
+public class RetornoInexistente {
+    public Fantasma crear() {
+        return null;
+    }
+}

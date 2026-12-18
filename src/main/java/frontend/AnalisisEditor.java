@@ -73,11 +73,11 @@ public final class AnalisisEditor {
 
         try {
             if (raiz instanceof Ast.ProgramaPig pig) {
-                analisis.revisarPig(pig);
+                analisis.revisarPig(archivo, pig);
             } else if (raiz instanceof AstY.ProgramaY y) {
                 analisis.revisarY(y);
             } else if (raiz instanceof AstZ.ProgramaZ z) {
-                analisis.registrarZ(z);
+                analisis.registrarZ(archivo, z);
             } else {
                 throw new IllegalArgumentException("Raiz de AST desconocida.");
             }
@@ -96,14 +96,102 @@ public final class AnalisisEditor {
         );
     }
 
-    private void revisarPig(Ast.ProgramaPig programa) {
+    private void revisarPig(Path archivo, Ast.ProgramaPig programa) {
         var analizador = new AnalizadorSemantico();
+        var estructuras = new ArrayList<AstY.Estructura>();
+        var leidos = new java.util.HashSet<Path>();
+        Path carpeta = archivo.toAbsolutePath().getParent();
+
+        for (var entrada : programa.importaciones()) {
+            String ruta = entrada.ruta();
+            int punto = ruta.lastIndexOf('.');
+            var posicion = entrada.posicion();
+
+            if (punto <= 0) {
+                agregarError(posicion.linea(), posicion.columna(),
+                        "Importacion invalida: " + ruta);
+                continue;
+            }
+
+            String extension = ruta.substring(punto);
+            if (!extension.equals(".y") && !extension.equals(".z")) {
+                agregarError(posicion.linea(), posicion.columna(),
+                        "Extension de importacion invalida: " + ruta);
+                continue;
+            }
+
+            String relativo = ruta.substring(0, punto).replace('.', '/') + extension;
+            Path destino = carpeta.resolve(relativo).normalize();
+
+            if (!leidos.add(destino)) {
+                continue;
+            }
+
+            if (!java.nio.file.Files.isRegularFile(destino)) {
+                agregarError(posicion.linea(), posicion.columna(),
+                        "Archivo importado inexistente: " + ruta);
+                continue;
+            }
+
+            if (extension.equals(".y")) {
+                try {
+                    String codigoY = java.nio.file.Files.readString(destino);
+                    var programaY = (AstY.ProgramaY) construirAst(
+                            destino, codigoY
+                    );
+
+                    estructuras.addAll(programaY.estructuras());
+
+                    for (var funcion : programaY.funciones()) {
+
+                        if (!analizador.registrarFuncionY(
+                                funcion,
+                                posicion
+                        )) {
+                            agregarError(
+                                    posicion.linea(),
+                                    posicion.columna(),
+                                    "Funcion importada duplicada: "
+                                            + funcion.nombre()
+                            );
+                        }
+                    }
+                } catch (java.io.IOException | RuntimeException ex) {
+                    agregarError(posicion.linea(), posicion.columna(),
+                            "Error al cargar " + ruta + ": " + mensaje(ex));
+                }
+            } else {
+                try {
+                    var z = (AstZ.ProgramaZ) construirAst(destino, java.nio.file.Files.readString(destino));
+                    if (!analizador.registrarClaseZ(z)) {
+                        agregarError(posicion.linea(), posicion.columna(), "Clase importada duplicada: " + z.clase().nombre());
+                    } else {
+                        copiarTiposZImportados(z);
+                    }
+                } catch (java.io.IOException | RuntimeException ex) {
+                    agregarError(posicion.linea(), posicion.columna(), "Error al cargar " + ruta + ": " + mensaje(ex));
+                }
+            }
+        }
+
+        var tablaImportada = analizador.obtenerTablaTipos();
+        for (var error : tablaImportada.registrarEstructurasImportadas(estructuras)) {
+            agregarError(error.linea(), error.columna(), error.descripcion());
+        }
+
+        copiarCampos(tablaImportada);
+
+        if (!errores.isEmpty()) {
+            terminar("Pig");
+            return;
+        }
+
         analizador.analizar(programa);
 
         for (var simbolo : analizador.obtenerTablaSimbolos().obtenerSimbolos()) {
             agregarSimbolo(
                     simbolo.nombre(),
-                    String.valueOf(simbolo.tipo()),
+                    String.valueOf(simbolo.tipoDeclarado()),
                     String.valueOf(simbolo.categoria()),
                     String.valueOf(simbolo.ambito()),
                     simbolo.linea(),
@@ -156,6 +244,20 @@ public final class AnalisisEditor {
         terminar("Y");
     }
 
+    private void copiarTiposZImportados(AstZ.ProgramaZ programa) {
+        var clase = programa.clase();
+        boolean tieneCampos = false;
+        for (var miembro : clase.miembros()) {
+            if (miembro instanceof AstZ.Atributo atributo) {
+                tieneCampos = true;
+                agregarTipo(clase.nombre(), atributo.nombre(), atributo.tipo(), atributo.posicion());
+            }
+        }
+        if (!tieneCampos) {
+            agregarTipo(clase.nombre(), "", "", clase.posicion());
+        }
+    }
+
     private void copiarCampos(TablaTipos tabla) {
         for (var campo : tabla.obtenerCampos()) {
             agregarTipo(
@@ -167,7 +269,7 @@ public final class AnalisisEditor {
         }
     }
 
-    private void registrarZ(AstZ.ProgramaZ programa) {
+    private void registrarZ(Path archivo, AstZ.ProgramaZ programa) {
         var clase = programa.clase();
         String paquete = programa.paquete() == null ? "" : programa.paquete().nombre();
         String ambito = paquete.isEmpty() ? "GLOBAL" : paquete;
@@ -234,7 +336,10 @@ public final class AnalisisEditor {
             agregarTipo(nombreClase, "", "", clase.posicion());
         }
 
-        estado = "Z: declaraciones del archivo registradas.";
+        for (var error : new semantico.AnalizadorSemanticoZ().analizar(programa, archivo)) {
+            agregarError(error.linea(), error.columna(), error.descripcion());
+        }
+        terminar("Z");
     }
 
     private void registrarCuerpo(

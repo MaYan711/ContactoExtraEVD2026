@@ -1,0 +1,4 @@
+MAIOR>
+    perge;
+    interrumpe;
+FINIS;

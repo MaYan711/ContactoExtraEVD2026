@@ -1,0 +1,15 @@
+public class Perro extends Animal {
+
+    @Override
+    public int calcular(int n) {
+        return n * 3;
+    }
+
+    public int probar() {
+        return this.edad;
+    }
+
+    public int probarMetodo() {
+        return this.obtenerEdad();
+    }
+}

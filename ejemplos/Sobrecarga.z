@@ -1,0 +1,14 @@
+public class Sobrecarga {
+
+    public int calcular(int n) {
+        return n * 2;
+    }
+
+    public int calcular(int a, int b) {
+        return a + b;
+    }
+
+    public int probar() {
+        return this.calcular(4) + this.calcular(2, 3);
+    }
+}

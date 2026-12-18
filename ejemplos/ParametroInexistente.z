@@ -1,0 +1,5 @@
+public class ParametroInexistente {
+    public int calcular(Fantasma dato) {
+        return 1;
+    }
+}

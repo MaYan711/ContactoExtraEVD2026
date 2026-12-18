@@ -1,0 +1,6 @@
+public class ClaseA extends ClaseB {
+
+    public int calcular() {
+        return 1;
+    }
+}

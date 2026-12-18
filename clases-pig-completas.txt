@@ -1,0 +1,1459 @@
+
+===== frontend/AnalisisEditor.java =====
+package frontend;
+
+import analisis.AnalizadorPig;
+import analisis.AnalizadorY;
+import analisis.AnalizadorZ;
+import ast.Ast;
+import ast.ImpresorAst;
+import ast.y.AstY;
+import ast.z.AstZ;
+import semantico.AnalizadorRetornosY;
+import semantico.AnalizadorSemantico;
+import semantico.tipos.TablaTipos;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
+
+public final class AnalisisEditor {
+
+    public static final List<String> COLUMNAS_TIPOS = List.of(
+            "Tipo definido", "Campo", "Tipo del campo", "Línea", "Columna"
+    );
+
+    public static final List<String> COLUMNAS_SIMBOLOS = List.of(
+            "Nombre", "Tipo declarado", "Categoría", "Ámbito", "Línea", "Columna"
+    );
+
+    public static final List<String> COLUMNAS_ERRORES = List.of(
+            "Línea", "Columna", "Descripción"
+    );
+
+    public record Resultado(
+            Ast.Nodo raiz,
+            String astTexto,
+            List<List<String>> tipos,
+            List<List<String>> simbolos,
+            List<List<String>> errores,
+            String estado
+    ) {}
+
+    private final List<List<String>> tipos = new ArrayList<>();
+    private final List<List<String>> simbolos = new ArrayList<>();
+    private final List<List<String>> errores = new ArrayList<>();
+    private String estado;
+
+    private AnalisisEditor() {}
+
+    public static Ast.Nodo construirAst(Path archivo, String codigo) {
+        String nombre = archivo.getFileName().toString();
+        int punto = nombre.lastIndexOf('.');
+
+        if (punto < 0 || punto == nombre.length() - 1) {
+            throw new IllegalArgumentException("Falta la extension del archivo.");
+        }
+
+        String extension = nombre.substring(punto + 1).toLowerCase(Locale.ROOT);
+
+        return switch (extension) {
+            case "pig" -> new AnalizadorPig().construirAst(codigo);
+            case "y" -> new AnalizadorY().construirAst(codigo);
+            case "z" -> new AnalizadorZ().construirAst(codigo);
+            default -> throw new IllegalArgumentException(
+                    "Extension desconocida: " + extension
+            );
+        };
+    }
+
+    public static Resultado analizar(Path archivo, String codigo) {
+        var analisis = new AnalisisEditor();
+        Ast.Nodo raiz = construirAst(archivo, codigo);
+
+        try {
+            if (raiz instanceof Ast.ProgramaPig pig) {
+                analisis.revisarPig(pig);
+            } else if (raiz instanceof AstY.ProgramaY y) {
+                analisis.revisarY(y);
+            } else if (raiz instanceof AstZ.ProgramaZ z) {
+                analisis.registrarZ(z);
+            } else {
+                throw new IllegalArgumentException("Raiz de AST desconocida.");
+            }
+        } catch (UnsupportedOperationException ex) {
+            analisis.errores.add(List.of("", "", mensaje(ex)));
+            analisis.estado = "Analisis incompleto. Hay una operacion pendiente.";
+        }
+
+        return new Resultado(
+                raiz,
+                new ImpresorAst().imprimir(raiz),
+                List.copyOf(analisis.tipos),
+                List.copyOf(analisis.simbolos),
+                List.copyOf(analisis.errores),
+                analisis.estado
+        );
+    }
+
+    private void revisarPig(Ast.ProgramaPig programa) {
+        var analizador = new AnalizadorSemantico();
+        analizador.analizar(programa);
+
+        for (var simbolo : analizador.obtenerTablaSimbolos().obtenerSimbolos()) {
+            agregarSimbolo(
+                    simbolo.nombre(),
+                    String.valueOf(simbolo.tipo()),
+                    String.valueOf(simbolo.categoria()),
+                    String.valueOf(simbolo.ambito()),
+                    simbolo.linea(),
+                    simbolo.columna()
+            );
+        }
+
+        for (var error : analizador.obtenerErrores()) {
+            agregarError(error.linea(), error.columna(), error.descripcion());
+        }
+
+        terminar("Pig");
+    }
+
+    private void revisarY(AstY.ProgramaY programa) {
+        var tabla = new TablaTipos();
+        var erroresRegistro = tabla.registrarEstructurasY(programa);
+
+        for (var error : erroresRegistro) {
+            agregarError(error.linea(), error.columna(), error.descripcion());
+        }
+
+        if (erroresRegistro.isEmpty()) {
+            var analizador = new AnalizadorRetornosY(tabla);
+
+            try {
+                analizador.analizarPrograma(programa);
+            } finally {
+                for (var simbolo : analizador.obtenerTablaSimbolos().obtenerSimbolos()) {
+                    agregarSimbolo(
+                            simbolo.nombre(),
+                            String.valueOf(simbolo.tipoDeclarado()),
+                            String.valueOf(simbolo.categoria()),
+                            String.valueOf(simbolo.ambito()),
+                            simbolo.linea(),
+                            simbolo.columna()
+                    );
+                }
+
+                for (var error : analizador.obtenerErrores()) {
+                    agregarError(error.linea(), error.columna(), error.descripcion());
+                }
+
+                copiarCampos(tabla);
+            }
+        } else {
+            copiarCampos(tabla);
+        }
+
+        terminar("Y");
+    }
+
+    private void copiarCampos(TablaTipos tabla) {
+        for (var campo : tabla.obtenerCampos()) {
+            agregarTipo(
+                    campo.estructura(),
+                    campo.nombre(),
+                    String.valueOf(campo.tipoVisible()),
+                    campo.posicion()
+            );
+        }
+    }
+
+    private void registrarZ(AstZ.ProgramaZ programa) {
+        var clase = programa.clase();
+        String paquete = programa.paquete() == null ? "" : programa.paquete().nombre();
+        String ambito = paquete.isEmpty() ? "GLOBAL" : paquete;
+        String nombreClase = paquete.isEmpty()
+                ? clase.nombre()
+                : paquete + "." + clase.nombre();
+
+        simboloZ(clase.nombre(), nombreClase, "CLASE", ambito, clase);
+
+        boolean tieneCampos = false;
+
+        for (var miembro : clase.miembros()) {
+            if (miembro instanceof AstZ.Atributo atributo) {
+                tieneCampos = true;
+
+                agregarTipo(
+                        nombreClase,
+                        atributo.nombre(),
+                        atributo.tipo(),
+                        atributo.posicion()
+                );
+
+                simboloZ(
+                        atributo.nombre(),
+                        atributo.tipo(),
+                        "ATRIBUTO",
+                        nombreClase,
+                        atributo
+                );
+            } else if (miembro instanceof AstZ.Constructor constructor) {
+                simboloZ(
+                        constructor.nombre(),
+                        nombreClase,
+                        "CONSTRUCTOR",
+                        nombreClase,
+                        constructor
+                );
+
+                registrarCuerpo(
+                        nombreClase,
+                        constructor.nombre(),
+                        constructor.parametros(),
+                        constructor.bloque()
+                );
+            } else if (miembro instanceof AstZ.Metodo metodo) {
+                simboloZ(
+                        metodo.nombre(),
+                        metodo.tipoRetorno(),
+                        "METODO",
+                        nombreClase,
+                        metodo
+                );
+
+                registrarCuerpo(
+                        nombreClase,
+                        metodo.nombre(),
+                        metodo.parametros(),
+                        metodo.bloque()
+                );
+            }
+        }
+
+        if (!tieneCampos) {
+            agregarTipo(nombreClase, "", "", clase.posicion());
+        }
+
+        estado = "Z: declaraciones del archivo registradas.";
+    }
+
+    private void registrarCuerpo(
+            String clase,
+            String nombre,
+            List<AstZ.Parametro> parametros,
+            Ast.Bloque bloque
+    ) {
+        String firma = parametros.stream()
+                .map(AstZ.Parametro::tipo)
+                .collect(Collectors.joining(", "));
+
+        String ambito = clase + "/" + nombre + "(" + firma + ")";
+
+        for (var parametro : parametros) {
+            simboloZ(
+                    parametro.nombre(),
+                    parametro.tipo(),
+                    "PARAMETRO",
+                    ambito,
+                    parametro
+            );
+        }
+
+        for (var sentencia : bloque.sentencias()) {
+            registrarLocales(sentencia, ambito);
+        }
+    }
+
+    private void registrarLocales(Ast.Nodo nodo, String ambito) {
+        if (nodo instanceof AstZ.Instruccion instruccion) {
+            registrarLocales(instruccion.contenido(), ambito);
+        } else if (nodo instanceof Ast.Bloque bloque) {
+            String interior = subambito(ambito, "bloque", bloque);
+
+            for (var sentencia : bloque.sentencias()) {
+                registrarLocales(sentencia, interior);
+            }
+        } else if (nodo instanceof AstZ.Rama rama) {
+            String etiqueta = rama.etiqueta();
+
+            if (etiqueta.startsWith("Declaracion ")
+                    && !rama.hijos().isEmpty()
+                    && rama.hijos().get(0) instanceof AstZ.Rama tipo) {
+                String nombre = etiqueta.substring("Declaracion ".length());
+                simboloZ(nombre, tipo.etiqueta(), "VARIABLE", ambito, rama);
+                return;
+            }
+
+            String interior = switch (etiqueta) {
+                case "for", "switch" -> subambito(ambito, etiqueta, rama);
+                default -> ambito;
+            };
+
+            for (var hijo : rama.hijos()) {
+                registrarLocales(hijo, interior);
+            }
+        }
+    }
+
+    private static String subambito(String padre, String nombre, Ast.Nodo nodo) {
+        var posicion = nodo.posicion();
+
+        return padre + "/" + nombre + "@"
+                + posicion.linea() + ":" + posicion.columna();
+    }
+
+    private void simboloZ(
+            String nombre,
+            String tipo,
+            String categoria,
+            String ambito,
+            Ast.Nodo nodo
+    ) {
+        var posicion = nodo.posicion();
+        agregarSimbolo(nombre, tipo, categoria, ambito, posicion.linea(), posicion.columna());
+    }
+
+    private void agregarSimbolo(
+            String nombre,
+            String tipo,
+            String categoria,
+            String ambito,
+            int linea,
+            int columna
+    ) {
+        simbolos.add(List.of(
+                nombre,
+                tipo,
+                categoria,
+                ambito,
+                String.valueOf(linea),
+                String.valueOf(columna)
+        ));
+    }
+
+    private void agregarTipo(
+            String estructura,
+            String campo,
+            String tipo,
+            Ast.Posicion posicion
+    ) {
+        tipos.add(List.of(
+                estructura,
+                campo,
+                tipo,
+                String.valueOf(posicion.linea()),
+                String.valueOf(posicion.columna())
+        ));
+    }
+
+    private void agregarError(int linea, int columna, String descripcion) {
+        errores.add(List.of(
+                String.valueOf(linea),
+                String.valueOf(columna),
+                descripcion
+        ));
+    }
+
+    private void terminar(String lenguaje) {
+        estado = errores.isEmpty()
+                ? lenguaje + ": analisis semantico completado sin errores."
+                : lenguaje + ": errores semanticos encontrados: " + errores.size();
+    }
+
+    static String mensaje(Throwable ex) {
+        String texto = ex.getMessage();
+        return texto == null || texto.isBlank()
+                ? ex.getClass().getSimpleName()
+                : texto;
+    }
+}
+===== semantico/AnalizadorSemantico.java =====
+package semantico;
+
+import ast.Ast;
+
+import semantico.errores.ErrorSemantico;
+import semantico.simbolos.CategoriaSimbolo;
+import semantico.simbolos.Simbolo;
+import semantico.simbolos.TablaSimbolos;
+import semantico.tipos.TablaTipos;
+import semantico.tipos.TipoDato;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+public final class AnalizadorSemantico {
+
+    private final TablaTipos tablaTipos = new TablaTipos();
+
+    private TablaSimbolos tablaSimbolos = new TablaSimbolos();
+
+    private final List<ErrorSemantico> errores =
+            new ArrayList<>();
+
+    public void analizar(Ast.ProgramaPig programa) {
+
+        errores.clear();
+
+        tablaSimbolos = new TablaSimbolos();
+
+        // Registrar variables globales
+
+        for (var declaracion : programa.globales()) {
+
+            analizarSentencia(declaracion);
+        }
+
+        // Entrar al bloque principal
+
+        tablaSimbolos.entrarAmbito("MAIOR");
+
+        try {
+
+            for (var sentencia : programa.sentencias()) {
+
+                analizarSentencia(sentencia);
+            }
+
+        } finally {
+
+            tablaSimbolos.salirAmbito();
+        }
+    }
+
+    private void analizarSentencia(Ast.Sentencia sentencia) {
+
+        switch (sentencia) {
+
+            case Ast.DeclaracionVariable declaracion ->
+                    analizarDeclaracion(declaracion);
+
+            case Ast.Asignacion asignacion ->
+                    analizarAsignacion(asignacion);
+
+            case Ast.Impresion impresion ->
+                    analizarImpresion(impresion);
+
+            case Ast.Si condicional -> analizarSi(condicional);
+
+            case Ast.Mientras ciclo -> {
+                verificarCondicion(ciclo.condicion());
+                analizarBloque("dum", ciclo.cuerpo());
+            }
+
+            case Ast.HacerMientras ciclo -> {
+                analizarBloque("facere", ciclo.cuerpo());
+                verificarCondicion(ciclo.condicion());
+            }
+
+            case Ast.Para ciclo -> analizarPara(ciclo);
+
+            case Ast.Cambio cambio -> analizarCambio(cambio);
+
+            default -> throw new UnsupportedOperationException(
+                    "Sentencia pendiente de analizar"
+            );
+        }
+    }
+
+    private void analizarPara(Ast.Para ciclo) {
+        var posicion = ciclo.posicion();
+        String ambito = tablaSimbolos.obtenerAmbitoActual()
+                + "/per@" + posicion.linea() + ":" + posicion.columna();
+
+        tablaSimbolos.entrarAmbito(ambito);
+
+        try {
+            if (ciclo.inicio() instanceof Ast.Declaracion declaracion) {
+                analizarSentencia(declaracion);
+            } else if (ciclo.inicio() instanceof Ast.Expresion expresion) {
+                analizarExpresionDeCabecera(expresion);
+            }
+
+            if (ciclo.condicion() != null) {
+                verificarCondicion(ciclo.condicion());
+            }
+
+            analizarBloque("cuerpo", ciclo.cuerpo());
+
+            if (ciclo.actualizacion() != null) {
+                analizarExpresionDeCabecera(ciclo.actualizacion());
+            }
+        } finally {
+            tablaSimbolos.salirAmbito();
+        }
+    }
+
+    private void analizarExpresionDeCabecera(Ast.Expresion expresion) {
+        if (expresion instanceof Ast.Asignacion asignacion) {
+            analizarAsignacion(asignacion);
+        } else {
+            analizarExpresion(expresion);
+        }
+    }
+
+    private void analizarSi(Ast.Si condicional) {
+        verificarCondicion(condicional.condicion());
+        analizarBloque("si", condicional.cuerpo());
+
+        for (var alternativa : condicional.alternativas()) {
+            if (alternativa.condicion() != null) {
+                verificarCondicion(alternativa.condicion());
+            }
+            analizarBloque("aliter", alternativa.cuerpo());
+        }
+    }
+
+    private void verificarCondicion(Ast.Expresion condicion) {
+        TipoDato tipo = analizarExpresion(condicion);
+
+        if (tipo != TipoDato.ERROR && tipo != TipoDato.BOOLEANO) {
+            registrarError(
+                    "La condición debe ser BOOLEANO y se obtuvo " + tipo,
+                    condicion.posicion()
+            );
+        }
+    }
+
+    private void analizarBloque(String nombre, Ast.Bloque bloque) {
+        var posicion = bloque.posicion();
+        String ambito = tablaSimbolos.obtenerAmbitoActual()
+                + "/" + nombre
+                + "@" + posicion.linea() + ":" + posicion.columna();
+
+        tablaSimbolos.entrarAmbito(ambito);
+        try {
+            for (var sentencia : bloque.sentencias()) {
+                analizarSentencia(sentencia);
+            }
+        } finally {
+            tablaSimbolos.salirAmbito();
+        }
+    }
+
+    private void analizarDeclaracion(
+            Ast.DeclaracionVariable declaracion
+    ) {
+
+        if (tablaSimbolos.existeEnAmbitoActual(
+                declaracion.nombre()
+        )) {
+
+            registrarError(
+                    "Variable duplicada: " + declaracion.nombre(),
+                    declaracion.posicion()
+            );
+
+            return;
+        }
+
+        if (declaracion.inicializador() != null) {
+
+            TipoDato tipoValor = analizarExpresion(
+                    declaracion.inicializador()
+            );
+
+            if (tipoValor != TipoDato.ERROR
+                    && !tablaTipos.esAsignable(
+                    declaracion.tipo(),
+                    tipoValor
+            )) {
+
+                registrarError(
+                        "No se puede asignar "
+                                + tipoValor
+                                + " a una variable de tipo "
+                                + declaracion.tipo(),
+                        declaracion.posicion()
+                );
+            }
+        }
+
+        tablaSimbolos.declarar(
+                declaracion.nombre(),
+                declaracion.tipo(),
+                CategoriaSimbolo.VARIABLE,
+                declaracion.posicion().linea(),
+                declaracion.posicion().columna()
+        );
+    }
+
+    private void analizarAsignacion(Ast.Asignacion asignacion) {
+
+        Optional<Simbolo> encontrado =
+                tablaSimbolos.buscar(asignacion.nombre());
+
+        TipoDato tipoValor =
+                analizarExpresion(asignacion.valor());
+
+        if (encontrado.isEmpty()) {
+
+            registrarError(
+                    "Variable no declarada: " + asignacion.nombre(),
+                    asignacion.posicion()
+            );
+
+            return;
+        }
+
+        Simbolo simbolo = encontrado.get();
+
+        if (tipoValor != TipoDato.ERROR
+                && !tablaTipos.esAsignable(
+                simbolo.tipo(),
+                tipoValor
+        )) {
+
+            registrarError(
+                    "Asignacion incompatible para "
+                            + simbolo.nombre()
+                            + ". Se esperaba "
+                            + simbolo.tipo()
+                            + " y se obtuvo "
+                            + tipoValor,
+                    asignacion.posicion()
+            );
+        }
+    }
+
+    private void analizarImpresion(Ast.Impresion impresion) {
+
+        for (var valor : impresion.valores()) {
+
+            analizarExpresion(valor);
+        }
+    }
+
+
+    private TipoDato analizarExpresion(
+            Ast.Expresion expresion
+    ) {
+
+        return switch (expresion) {
+
+            case Ast.Entero entero ->
+                    TipoDato.ENTERO;
+
+            case Ast.Decimal decimal ->
+                    TipoDato.DECIMAL;
+
+            case Ast.Texto texto ->
+                    TipoDato.CADENA;
+
+            case Ast.Caracter caracter ->
+                    TipoDato.CARACTER;
+
+            case Ast.Booleano booleano ->
+                    TipoDato.BOOLEANO;
+
+            case Ast.Identificador identificador ->
+                    analizarIdentificador(identificador);
+
+            case Ast.OperacionBinaria binaria ->
+                    analizarOperacionBinaria(binaria);
+
+            case Ast.OperacionUnaria unaria ->
+                    analizarOperacionUnaria(unaria);
+
+            case Ast.Cambio cambio -> analizarCambio(cambio);
+
+            default -> throw new UnsupportedOperationException(
+                    "Expresion pendiente de analizar"
+            );
+        };
+    }
+
+
+    private TipoDato analizarCambio(Ast.Cambio cambio) {
+        if (!(cambio.operando() instanceof Ast.Identificador identificador)) {
+            throw new UnsupportedOperationException(
+                    "Cambio sobre un operando distinto de una variable simple pendiente en línea "
+                            + cambio.posicion().linea()
+            );
+        }
+
+        TipoDato tipo = analizarIdentificador(identificador);
+
+        if (tipo == TipoDato.ERROR) {
+            return TipoDato.ERROR;
+        }
+
+        if (!tipo.esNumerico()) {
+            registrarError(
+                    "El operador " + cambio.operador()
+                            + " requiere una variable numérica; "
+                            + identificador.nombre() + " es de tipo " + tipo,
+                    cambio.posicion()
+            );
+            return TipoDato.ERROR;
+        }
+
+        return tipo;
+    }
+    private TipoDato analizarIdentificador(
+            Ast.Identificador identificador
+    ) {
+
+        Optional<Simbolo> encontrado =
+                tablaSimbolos.buscar(identificador.nombre());
+
+        if (encontrado.isEmpty()) {
+
+            registrarError(
+                    "Variable no declarada: "
+                            + identificador.nombre(),
+                    identificador.posicion()
+            );
+
+            return TipoDato.ERROR;
+        }
+
+        return encontrado.get().tipo();
+    }
+
+    private TipoDato analizarOperacionBinaria(
+            Ast.OperacionBinaria operacion
+    ) {
+
+        TipoDato izquierdo =
+                analizarExpresion(operacion.izquierda());
+
+        TipoDato derecho =
+                analizarExpresion(operacion.derecha());
+
+        if (izquierdo == TipoDato.ERROR
+                || derecho == TipoDato.ERROR) {
+
+            return TipoDato.ERROR;
+        }
+
+        TipoDato resultado = tablaTipos.obtenerTipoResultado(
+                izquierdo,
+                operacion.operador(),
+                derecho
+        );
+
+        if (resultado == TipoDato.ERROR) {
+
+            registrarError(
+                    "Operacion incompatible: "
+                            + izquierdo
+                            + " "
+                            + operacion.operador()
+                            + " "
+                            + derecho,
+                    operacion.posicion()
+            );
+        }
+
+        return resultado;
+    }
+
+    private TipoDato analizarOperacionUnaria(
+            Ast.OperacionUnaria operacion
+    ) {
+
+        TipoDato operando =
+                analizarExpresion(operacion.operando());
+
+        if (operando == TipoDato.ERROR) {
+            return TipoDato.ERROR;
+        }
+
+        TipoDato resultado = tablaTipos.obtenerTipoUnario(
+                operacion.operador(),
+                operando
+        );
+
+        if (resultado == TipoDato.ERROR) {
+
+            registrarError(
+                    "Operador "
+                            + operacion.operador()
+                            + " incompatible con "
+                            + operando,
+                    operacion.posicion()
+            );
+        }
+
+        return resultado;
+    }
+
+    private void registrarError(
+            String descripcion,
+            Ast.Posicion posicion
+    ) {
+
+        errores.add(
+                new ErrorSemantico(
+                        descripcion,
+                        posicion.linea(),
+                        posicion.columna()
+                )
+        );
+    }
+
+    public List<ErrorSemantico> obtenerErrores() {
+        return List.copyOf(errores);
+    }
+
+    public TablaSimbolos obtenerTablaSimbolos() {
+        return tablaSimbolos;
+    }
+
+    public TablaTipos obtenerTablaTipos() {
+        return tablaTipos;
+    }
+}
+===== semantico/tipos/TablaTipos.java =====
+package semantico.tipos;
+
+import ast.y.AstY;
+import semantico.errores.ErrorSemantico;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import ast.Ast;
+import java.math.BigInteger;
+import ast.Ast;
+
+public final class TablaTipos {
+
+    public TipoDato obtenerTipoResultado(
+            TipoDato izquierdo,
+            String operador,
+            TipoDato derecho
+    ) {
+
+        if (izquierdo == TipoDato.ERROR
+                || derecho == TipoDato.ERROR) {
+            return TipoDato.ERROR;
+        }
+
+        return switch (operador) {
+
+            case "+" ->
+                    validarSuma(izquierdo, derecho);
+
+            case "-", "*", "/", "%" ->
+                    validarAritmetica(izquierdo, derecho);
+
+            case "<", ">", "<=", ">=" ->
+                    validarRelacional(izquierdo, derecho);
+
+            case "==", "!=" ->
+                    validarIgualdad(izquierdo, derecho);
+
+            case "&&", "||" ->
+                    validarLogica(izquierdo, derecho);
+
+            default -> TipoDato.ERROR;
+        };
+    }
+
+    public record CampoRegistrado(
+            String estructura,
+            String nombre,
+            String tipoBase,
+            List<Optional<BigInteger>> longitudes,
+            Ast.Posicion posicion
+    ) {
+        public CampoRegistrado {
+            longitudes = List.copyOf(longitudes);
+        }
+
+        public int dimensiones() {
+            return longitudes.size();
+        }
+
+        public String tipoVisible() {
+            return tipoBase + "[]".repeat(dimensiones());
+        }
+    }
+
+    private final Map<String, Map<String, CampoRegistrado>> estructuras =
+            new LinkedHashMap<>();
+
+    public List<ErrorSemantico> registrarEstructurasY(AstY.ProgramaY programa) {
+        estructuras.clear();
+
+        var errores = new ArrayList<ErrorSemantico>();
+        var aceptadas = new ArrayList<AstY.Estructura>();
+
+        for (var estructura : programa.estructuras()) {
+            if (estructuras.putIfAbsent(
+                    estructura.nombre(), new LinkedHashMap<>()) == null) {
+                aceptadas.add(estructura);
+            } else {
+                agregarError(errores, estructura,
+                        "Estructura duplicada: " + estructura.nombre());
+            }
+        }
+
+        for (var estructura : aceptadas) {
+            registrarCampos(estructura.nombre(), "", estructura, errores);
+        }
+
+        return List.copyOf(errores);
+    }
+
+    public String resolverNombreTipo(String nombre, String ambito) {
+        if (existeTipoY(nombre)) {
+            if (TipoDato.desdeY(nombre) != TipoDato.ERROR || nombre.contains("::")) {
+                return nombre;
+            }
+        }
+
+        String actual = ambito;
+
+        while (!actual.isEmpty()) {
+            String clave = actual + "::" + nombre;
+
+            if (estructuras.containsKey(clave)) {
+                return clave;
+            }
+
+            int separador = actual.lastIndexOf('/');
+            actual = separador < 0 ? "" : actual.substring(0, separador);
+        }
+
+        return nombre;
+    }
+
+    public void registrarLocal(
+            AstY.Estructura estructura,
+            String ambito,
+            List<ErrorSemantico> errores
+    ) {
+        String clave = ambito + "::" + estructura.nombre();
+
+        if (estructuras.putIfAbsent(clave, new LinkedHashMap<>()) != null) {
+            agregarError(errores, estructura,
+                    "Estructura duplicada en este ámbito: " + estructura.nombre());
+            return;
+        }
+
+        registrarCampos(clave, ambito, estructura, errores);
+    }
+
+    private void registrarCampos(
+            String clave,
+            String ambito,
+            AstY.Estructura estructura,
+            List<ErrorSemantico> errores
+    ) {
+        var campos = estructuras.get(clave);
+
+        for (var atributo : estructura.atributos()) {
+            if (campos.containsKey(atributo.nombre())) {
+                agregarError(errores, atributo,
+                        "Campo duplicado en " + estructura.nombre() + ": " + atributo.nombre());
+                continue;
+            }
+
+            String base = resolverNombreTipo(atributo.tipo(), ambito);
+            var longitudes = DimensionesY.analizar(atributo.dimensiones(), true, errores);
+
+            campos.put(atributo.nombre(), new CampoRegistrado(
+                    clave,
+                    atributo.nombre(),
+                    base,
+                    longitudes,
+                    atributo.posicion()
+            ));
+
+            if (!existeTipoY(base)) {
+                agregarError(errores, atributo,
+                        "Tipo desconocido para " + estructura.nombre() + "."
+                                + atributo.nombre() + ": " + atributo.tipo());
+            }
+        }
+    }
+
+    private void agregarError(
+            List<ErrorSemantico> errores,
+            Ast.Nodo nodo,
+            String mensaje
+    ) {
+        errores.add(new ErrorSemantico(
+                mensaje, nodo.posicion().linea(), nodo.posicion().columna()
+        ));
+    }
+    public Optional<CampoRegistrado> buscarCampo(String estructura, String campo) {
+        var campos = estructuras.get(estructura);
+        if (campos == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(campos.get(campo));
+    }
+
+    public boolean existeTipoY(String nombre) {
+        return TipoDato.desdeY(nombre) != TipoDato.ERROR
+                || estructuras.containsKey(nombre);
+    }
+
+    public List<CampoRegistrado> obtenerCampos() {
+        List<CampoRegistrado> resultado = new ArrayList<>();
+        for (var campos : estructuras.values()) {
+            resultado.addAll(campos.values());
+        }
+        return List.copyOf(resultado);
+    }
+
+    private TipoDato validarSuma(
+            TipoDato izquierdo,
+            TipoDato derecho
+    ) {
+
+        if (izquierdo.esCadena() || derecho.esCadena()) {
+
+            if (esConcatenable(izquierdo)
+                    && esConcatenable(derecho)) {
+
+                return TipoDato.CADENA;
+            }
+
+            return TipoDato.ERROR;
+        }
+
+        return validarAritmetica(izquierdo, derecho);
+    }
+
+    private boolean esConcatenable(TipoDato tipo) {
+
+        return switch (tipo) {
+
+            case ENTERO, DECIMAL, CADENA,
+                 CARACTER, BOOLEANO -> true;
+
+            default -> false;
+        };
+    }
+
+    private TipoDato validarAritmetica(
+            TipoDato izquierdo,
+            TipoDato derecho
+    ) {
+
+        if (!izquierdo.esNumerico()
+                || !derecho.esNumerico()) {
+
+            return TipoDato.ERROR;
+        }
+
+        if (izquierdo == TipoDato.DECIMAL
+                || derecho == TipoDato.DECIMAL) {
+
+            return TipoDato.DECIMAL;
+        }
+
+        return TipoDato.ENTERO;
+    }
+
+    private TipoDato validarRelacional(
+            TipoDato izquierdo,
+            TipoDato derecho
+    ) {
+
+        if (izquierdo.esNumerico()
+                && derecho.esNumerico()) {
+
+            return TipoDato.BOOLEANO;
+        }
+
+        return TipoDato.ERROR;
+    }
+
+    private TipoDato validarIgualdad(
+            TipoDato izquierdo,
+            TipoDato derecho
+    ) {
+
+        if (izquierdo == TipoDato.VACIO
+                || derecho == TipoDato.VACIO) {
+
+            return TipoDato.ERROR;
+        }
+
+        if (izquierdo == derecho) {
+            return TipoDato.BOOLEANO;
+        }
+
+        if (izquierdo.esNumerico()
+                && derecho.esNumerico()) {
+
+            return TipoDato.BOOLEANO;
+        }
+
+        return TipoDato.ERROR;
+    }
+
+    private TipoDato validarLogica(
+            TipoDato izquierdo,
+            TipoDato derecho
+    ) {
+
+        if (izquierdo.esBooleano()
+                && derecho.esBooleano()) {
+
+            return TipoDato.BOOLEANO;
+        }
+
+        return TipoDato.ERROR;
+    }
+
+    public TipoDato obtenerTipoUnario(
+            String operador,
+            TipoDato tipo
+    ) {
+
+        return switch (operador) {
+
+            case "!" -> tipo.esBooleano()
+                    ? TipoDato.BOOLEANO
+                    : TipoDato.ERROR;
+
+            case "+", "-" -> tipo.esNumerico()
+                    ? tipo
+                    : TipoDato.ERROR;
+
+            default -> TipoDato.ERROR;
+        };
+    }
+
+    public boolean esAsignable(
+            TipoDato destino,
+            TipoDato origen
+    ) {
+
+        if (destino == TipoDato.ERROR
+                || origen == TipoDato.ERROR
+                || destino == TipoDato.VACIO
+                || origen == TipoDato.VACIO) {
+
+            return false;
+        }
+
+        if (destino == origen) {
+            return true;
+        }
+
+        return destino == TipoDato.DECIMAL
+                && origen == TipoDato.ENTERO;
+    }
+}
+===== semantico/simbolos/TablaSimbolos.java =====
+package semantico.simbolos;
+
+import semantico.tipos.TipoDato;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+public final class TablaSimbolos {
+
+    private record Ambito(
+            String nombre,
+            Map<String, Simbolo> simbolos
+    ) {
+    }
+
+    private final Deque<Ambito> ambitos = new ArrayDeque<>();
+
+    private final List<Simbolo> historial = new ArrayList<>();
+
+    public TablaSimbolos() {
+        entrarAmbito("GLOBAL");
+    }
+
+    public void entrarAmbito(String nombre) {
+
+        Ambito nuevoAmbito = new Ambito(
+                nombre,
+                new LinkedHashMap<>()
+        );
+
+        ambitos.push(nuevoAmbito);
+    }
+
+    public void salirAmbito() {
+
+        if (ambitos.size() <= 1) {
+
+            throw new IllegalStateException(
+                    "No se puede eliminar el ambito global"
+            );
+        }
+
+        ambitos.pop();
+    }
+
+    public String obtenerAmbitoActual() {
+        return ambitos.peek().nombre();
+    }
+
+    public boolean declarar(
+            String nombre,
+            TipoDato tipo,
+            CategoriaSimbolo categoria,
+            int linea,
+            int columna
+    ) {
+        return declarar(nombre, tipo, categoria, linea, columna, tipo.name());
+    }
+
+    public boolean declarar(
+            String nombre,
+            TipoDato tipo,
+            CategoriaSimbolo categoria,
+            int linea,
+            int columna,
+            String tipoDeclarado
+    ) {
+        Ambito actual = ambitos.peek();
+
+        if (actual.simbolos().containsKey(nombre)) {
+            return false;
+        }
+
+        Simbolo simbolo = new Simbolo(
+                nombre,
+                tipo,
+                categoria,
+                actual.nombre(),
+                linea,
+                columna,
+                tipoDeclarado
+        );
+
+        actual.simbolos().put(nombre, simbolo);
+        historial.add(simbolo);
+        return true;
+    }
+
+    public Optional<Simbolo> buscar(String nombre) {
+
+        for (Ambito ambito : ambitos) {
+
+            Simbolo simbolo = ambito.simbolos().get(nombre);
+
+            if (simbolo != null) {
+                return Optional.of(simbolo);
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    public boolean existeEnAmbitoActual(String nombre) {
+
+        return ambitos.peek()
+                .simbolos()
+                .containsKey(nombre);
+    }
+
+    public List<Simbolo> obtenerSimbolos() {
+        return List.copyOf(historial);
+    }
+}
+===== semantico/simbolos/Simbolo.java =====
+package semantico.simbolos;
+
+import semantico.tipos.TipoDato;
+
+public record Simbolo(
+        String nombre,
+        TipoDato tipo,
+        CategoriaSimbolo categoria,
+        String ambito,
+        int linea,
+        int columna,
+        String tipoDeclarado
+) {
+    public Simbolo(
+            String nombre,
+            TipoDato tipo,
+            CategoriaSimbolo categoria,
+            String ambito,
+            int linea,
+            int columna
+    ) {
+        this(nombre, tipo, categoria, ambito, linea, columna, tipo.name());
+    }
+}
+===== ast/Ast.java =====
+package ast;
+
+import semantico.tipos.TipoDato;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.List;
+
+public final class Ast {
+    private Ast() {}
+
+    public record Posicion(int linea, int columna) {}
+
+    public interface Nodo {
+        Posicion posicion();
+    }
+
+    public interface Sentencia extends Nodo {}
+
+    public interface Expresion extends Nodo {}
+
+    public record Importacion(String ruta, Posicion posicion) implements Nodo {}
+
+    public record ProgramaPig(
+            List<Importacion> importaciones,
+            List<Declaracion> globales,
+            List<Sentencia> sentencias,
+            Posicion posicion)
+            implements Nodo {
+        public ProgramaPig {
+            importaciones = List.copyOf(importaciones);
+            globales = List.copyOf(globales);
+            sentencias = List.copyOf(sentencias);
+        }
+
+        public ProgramaPig(List<Declaracion> g, List<Sentencia> s, Posicion p) {
+            this(List.of(), g, s, p);
+        }
+
+        public ProgramaPig(List<Sentencia> s, Posicion p) {
+            this(List.of(), List.of(), s, p);
+        }
+    }
+
+    public record DeclaracionVariable(
+            String nombre, TipoDato tipo, Expresion inicializador, Posicion posicion)
+            implements Declaracion {}
+
+    public record Asignacion(String nombre, Expresion valor, Posicion posicion)
+            implements Sentencia, Expresion {}
+
+    public record Impresion(List<Expresion> valores, Posicion posicion) implements Sentencia {
+        public Impresion {
+            valores = List.copyOf(valores);
+        }
+    }
+
+    public record Bloque(List<Sentencia> sentencias, Posicion posicion) implements Nodo {
+        public Bloque {
+            sentencias = List.copyOf(sentencias);
+        }
+    }
+
+    public record Si(
+            Expresion condicion, Bloque cuerpo, List<Aliter> alternativas, Posicion posicion)
+            implements Sentencia {
+        public Si {
+            alternativas = List.copyOf(alternativas);
+        }
+    }
+
+    public record Aliter(Expresion condicion, Bloque cuerpo, Posicion posicion) implements Nodo {}
+
+    public record Mientras(Expresion condicion, Bloque cuerpo, Posicion posicion)
+            implements Sentencia {}
+
+    public record HacerMientras(Bloque cuerpo, Expresion condicion, Posicion posicion)
+            implements Sentencia {}
+
+    public record Para(
+            Nodo inicio,
+            Expresion condicion,
+            Expresion actualizacion,
+            Bloque cuerpo,
+            Posicion posicion)
+            implements Sentencia {}
+
+    public record Interrupcion(String palabra, Posicion posicion) implements Sentencia {}
+
+    public record Cambio(String operador, Expresion operando, boolean prefijo, Posicion posicion)
+            implements Expresion, Sentencia {}
+
+    public record OperacionBinaria(
+            Expresion izquierda, String operador, Expresion derecha, Posicion posicion)
+            implements Expresion {}
+
+    public record OperacionUnaria(String operador, Expresion operando, Posicion posicion)
+            implements Expresion {}
+
+    public record Entero(BigInteger valor, Posicion posicion) implements Expresion {}
+
+    public record Decimal(BigDecimal valor, Posicion posicion) implements Expresion {}
+
+    public record Texto(String lexema, Posicion posicion) implements Expresion {}
+
+    public record Caracter(String lexema, Posicion posicion) implements Expresion {}
+
+    public record Booleano(boolean valor, Posicion posicion) implements Expresion {}
+
+    public record Identificador(String nombre, Posicion posicion) implements Expresion {}
+
+    public interface Declaracion extends Sentencia {}
+
+    public record VariableNominal(
+            String nombre, String tipo, Expresion inicializador, Posicion posicion)
+            implements Declaracion {}
+
+    public record Arreglo(
+            String nombre,
+            String tipo,
+            List<Expresion> dimensiones,
+            Inicializador valores,
+            Posicion posicion)
+            implements Declaracion {
+        public Arreglo {
+            dimensiones = List.copyOf(dimensiones);
+        }
+    }
+
+    public record Inicializador(List<Expresion> elementos, Posicion posicion) implements Expresion {
+        public Inicializador {
+            elementos = List.copyOf(elementos);
+        }
+    }
+
+    public record Nulo(Posicion posicion) implements Expresion {}
+
+    public record Nuevo(String clase, List<Expresion> argumentos, Posicion posicion)
+            implements Expresion {
+        public Nuevo {
+            argumentos = List.copyOf(argumentos);
+        }
+    }
+
+    public record Campo(Expresion base, String nombre, Posicion posicion) implements Expresion {}
+
+    public record Indice(Expresion base, Expresion indice, Posicion posicion)
+            implements Expresion {}
+
+    public record Llamada(Expresion destino, List<Expresion> argumentos, Posicion posicion)
+            implements Expresion, Sentencia {
+        public Llamada {
+            argumentos = List.copyOf(argumentos);
+        }
+    }
+
+    public record Escritura(Expresion destino, Expresion valor, Posicion posicion)
+            implements Expresion, Sentencia {}
+
+    public record Lectura(Expresion destino, Posicion posicion) implements Sentencia {}
+
+    public record Evaluar(Expresion valor, Posicion posicion) implements Sentencia {}
+}

@@ -1,0 +1,16 @@
+public class Persona {
+    private int edad;
+    public int codigo = 100;
+
+    public Persona(int edad) {
+        this.edad = edad;
+    }
+
+    public int obtenerEdad() {
+        return this.edad;
+    }
+
+    public int calcular(int n) {
+        return n * 2;
+    }
+}

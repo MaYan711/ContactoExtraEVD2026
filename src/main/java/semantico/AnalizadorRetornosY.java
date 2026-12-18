@@ -69,9 +69,26 @@ public final class AnalizadorRetornosY {
             }
 
             recorrer(funcion.cuerpo(), retorno);
+            if (retorno != null && !retorna(funcion.cuerpo())) {
+                error("Falta un retorno en algun camino de " + funcion.nombre(), funcion.posicion());
+            }
         } finally {
             simbolos.salirAmbito();
         }
+    }
+
+    private boolean retorna(Ast.Bloque bloque) {
+        for (var s : bloque.sentencias()) {
+            if (s instanceof AstY.Retornar) return true;
+            if (s instanceof Ast.Interrupcion) return false;
+            if (s instanceof Ast.Si condicional && retorna(condicional.cuerpo())
+                    && condicional.alternativas().stream().anyMatch(a -> a.condicion() == null)
+                    && condicional.alternativas().stream().allMatch(a -> retorna(a.cuerpo()))) return true;
+            if (s instanceof AstY.Elegir elegir && elegir.siempre() != null
+                    && retorna(elegir.siempre())
+                    && elegir.casos().stream().allMatch(c -> retorna(c.cuerpo()))) return true;
+        }
+        return false;
     }
 
     private void recorrer(Ast.Bloque bloque, String retorno) {
