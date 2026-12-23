@@ -130,7 +130,7 @@ inicializadorLista
     : LLAVE_ABRE (inicializador (COMA inicializador)*)? LLAVE_CIERRA
     ;
 
-// ondicionales y seleccion
+// Condicionales y selección
 
 sentenciaIf
     : KW_IF PARENTESIS_ABRE expresion PARENTESIS_CIERRA

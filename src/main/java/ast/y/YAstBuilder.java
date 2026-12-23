@@ -14,8 +14,18 @@ import org.antlr.v4.runtime.tree.TerminalNode;
 import semantico.tipos.TipoDato;
 
 public final class YAstBuilder extends YParserBaseVisitor<Ast.Nodo> {
+    private final java.nio.file.Path archivo;
+
+    public YAstBuilder() {
+        this(null);
+    }
+
+    public YAstBuilder(java.nio.file.Path archivo) {
+        this.archivo = archivo;
+    }
+
     private Ast.Posicion posicion(Token token) {
-        return new Ast.Posicion(token.getLine(), token.getCharPositionInLine() + 1);
+        return new Ast.Posicion(token.getLine(), token.getCharPositionInLine() + 1, archivo);
     }
 
     private Ast.Expresion expresion(YParser.ExpresionContext ctx) {

@@ -39,7 +39,7 @@ public final class AnalizadorZ {
                 String mensaje,
                 RecognitionException causa
         ) {
-            throw new IllegalArgumentException(
+            throw new ErrorEntrada(linea, columna + 1,
                     "Linea " + linea
                             + ", columna " + (columna + 1)
                             + ": " + mensaje,

@@ -15,6 +15,10 @@ import org.antlr.v4.runtime.Token;
 public final class AnalizadorY {
 
     public AstY.ProgramaY construirAst(String codigo) {
+        return construirAst(codigo, null);
+    }
+
+    public AstY.ProgramaY construirAst(String codigo, java.nio.file.Path archivo) {
 
         var lexer = new TokenizadorIndentacionY(
                 CharStreams.fromString(codigo)
@@ -30,7 +34,7 @@ public final class AnalizadorY {
         parser.removeErrorListeners();
         parser.addErrorListener(errores);
 
-        return new YAstBuilder().visitArchivo(parser.archivo());
+        return new YAstBuilder(archivo).visitArchivo(parser.archivo());
     }
 
     private static final class ErroresY extends BaseErrorListener {
@@ -53,7 +57,7 @@ public final class AnalizadorY {
                 detalle = token.getText();
             }
 
-            throw new IllegalArgumentException(
+            throw new ErrorEntrada(linea, columna + 1,
                     "Linea " + linea
                             + ", columna " + (columna + 1)
                             + ": " + detalle,

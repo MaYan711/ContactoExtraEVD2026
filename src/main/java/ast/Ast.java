@@ -9,7 +9,11 @@ import java.util.List;
 public final class Ast {
     private Ast() {}
 
-    public record Posicion(int linea, int columna) {}
+    public record Posicion(int linea, int columna, java.nio.file.Path archivo) {
+        public Posicion(int linea, int columna) {
+            this(linea, columna, null);
+        }
+    }
 
     public interface Nodo {
         Posicion posicion();

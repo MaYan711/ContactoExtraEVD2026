@@ -61,7 +61,7 @@ public final class AnalizadorPig {
                     ? "lexico"
                     : "sintactico";
 
-            throw new IllegalArgumentException(
+            throw new ErrorEntrada(linea, columna + 1,
                     "Error " + tipo
                             + " en linea " + linea
                             + ", columna " + (columna + 1)

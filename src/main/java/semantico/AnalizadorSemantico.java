@@ -5,6 +5,8 @@ import ast.z.AstZ;
 import ast.y.AstY;
 
 import java.util.*;
+import java.math.BigInteger;
+import semantico.tipos.DimensionesY;
 
 import semantico.errores.ErrorSemantico;
 import semantico.simbolos.CategoriaSimbolo;
@@ -27,6 +29,9 @@ public final class AnalizadorSemantico {
 
     private final List<ErrorSemantico> errores =
             new ArrayList<>();
+
+    private final Map<Simbolo, List<Optional<BigInteger>>> tamanosArreglos =
+            new HashMap<>();
 
     private int profundidadCiclos;
 
@@ -406,6 +411,7 @@ public final class AnalizadorSemantico {
     public void analizar(Ast.ProgramaPig programa) {
         profundidadCiclos = 0;
         tablaSimbolos = new TablaSimbolos();
+        tamanosArreglos.clear();
 
         for (var declaracion : programa.globales()) {
             analizarSentencia(declaracion);
@@ -577,10 +583,20 @@ public final class AnalizadorSemantico {
     ) {
         if (!dimensiones.isEmpty()) {
             if (!(valor instanceof Ast.Inicializador lista)) {
-                registrarError(
-                        "Se esperaba un arreglo para " + nombre,
-                        valor.posicion()
-                );
+                String esperado = tipo + "[]".repeat(dimensiones.size());
+                String recibido = tipoExp(valor);
+                if (!recibido.isEmpty() && !esperado.equals(recibido)) {
+                    registrarError("Se esperaba " + esperado + " para " + nombre, valor.posicion());
+                } else {
+                    var origen = forma(valor);
+                    for (int i = 0; i < Math.min(origen.size(), dimensiones.size()); i++) {
+                        if (origen.get(i).isPresent() && dimensiones.get(i).isPresent()
+                                && !origen.get(i).equals(dimensiones.get(i))) {
+                            registrarError("Dimension incompatible para " + nombre, valor.posicion());
+                            break;
+                        }
+                    }
+                }
 
                 return;
             }
@@ -1034,7 +1050,7 @@ public final class AnalizadorSemantico {
             default -> arreglo.tipo();
         };
 
-        if (!tablaTipos.existeTipoY(base)) {
+        if (!tablaTipos.existeTipoY(base) && !clasesZ.containsKey(base)) {
             registrarError(
                     "Tipo desconocido: " + base,
                     arreglo.posicion()
@@ -1082,7 +1098,20 @@ public final class AnalizadorSemantico {
                             + arreglo.nombre(),
                     arreglo.posicion()
             );
+        } else {
+            var simbolo = tablaSimbolos.buscar(arreglo.nombre()).orElseThrow();
+            tamanosArreglos.put(simbolo, dimensiones);
         }
+    }
+
+    private List<Optional<BigInteger>> forma(Ast.Expresion expresion) {
+        if (expresion instanceof Ast.Identificador id)
+            return tablaSimbolos.buscar(id.nombre()).map(tamanosArreglos::get).orElse(List.of());
+        if (expresion instanceof Ast.Indice indice) {
+            var dimensiones = forma(indice.base());
+            if (!dimensiones.isEmpty()) return dimensiones.subList(1, dimensiones.size());
+        }
+        return List.of();
     }
 
     private String tipoAcceso(
@@ -1162,6 +1191,20 @@ public final class AnalizadorSemantico {
 
         } else if (expresion instanceof Ast.Indice indice) {
             String base = tipoAcceso(indice.base());
+
+            var dimensiones = forma(indice.base());
+            Optional<BigInteger> posicion;
+            try {
+                posicion = DimensionesY.constante(indice.indice());
+            } catch (ArithmeticException ex) {
+                registrarError("Division o residuo entre cero en el indice", indice.indice().posicion());
+                posicion = Optional.empty();
+            }
+            if (posicion.isPresent() && (posicion.get().signum() < 0 ||
+                    (!dimensiones.isEmpty() && dimensiones.getFirst().isPresent()
+                    && posicion.get().compareTo(dimensiones.getFirst().get()) >= 0))) {
+                registrarError("Indice fuera de rango: " + posicion.get(), indice.indice().posicion());
+            }
 
             if (analizarExpresion(indice.indice())
                     != TipoDato.ENTERO) {
@@ -1336,11 +1379,7 @@ public final class AnalizadorSemantico {
             Ast.Posicion posicion
     ) {
         errores.add(
-                new ErrorSemantico(
-                        descripcion,
-                        posicion.linea(),
-                        posicion.columna()
-                )
+                new ErrorSemantico(descripcion, posicion)
         );
     }
 

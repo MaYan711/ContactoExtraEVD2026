@@ -24,11 +24,20 @@ public final class VentanaCompilador extends JFrame {
     private final JTextArea ast =
             new JTextArea();
 
+    private final JTextArea cuartetasTexto =
+            new JTextArea();
+
     private final JTabbedPane pestanas =
             new JTabbedPane();
 
     private final JLabel estado =
             new JLabel("Abri un archivo para comenzar.");
+
+    private final JLabel contadorErrores =
+            new JLabel("Errores encontrados: 0");
+
+    private final JTextArea numerosLinea =
+            new JTextArea("1");
 
     private final JButton analizar =
             new JButton("Analizar");
@@ -98,9 +107,14 @@ public final class VentanaCompilador extends JFrame {
 
         editor.setEditable(false);
 
+        configurarNumerosLinea(fuente);
+
         ast.setFont(fuente);
 
         ast.setEditable(false);
+
+        cuartetasTexto.setFont(fuente);
+        cuartetasTexto.setEditable(false);
 
         JButton carpeta = new JButton("Abrir carpeta");
 
@@ -126,7 +140,7 @@ public final class VentanaCompilador extends JFrame {
 
         verArbol.addActionListener(e -> {
 
-            if (resultado != null) {
+            if (resultado != null && resultado.raiz() != null) {
                 VentanaAst.mostrar(resultado.raiz());
             }
         });
@@ -155,29 +169,55 @@ public final class VentanaCompilador extends JFrame {
                 )
         );
 
+        var editorScroll = new JScrollPane(editor);
+
+        editorScroll.setRowHeaderView(numerosLinea);
+
         fuentePanel.add(
-                new JScrollPane(editor),
+                editorScroll,
+                BorderLayout.CENTER
+        );
+
+        JTable tablaTipos = tabla(tipos);
+        JTable tablaSimbolos = tabla(simbolos);
+        JTable tablaErrores = tabla(errores);
+        configurarErrores(tablaErrores);
+        pestanas.addTab("Tabla de tipos", panelTabla(tablaTipos));
+        pestanas.addTab("Tabla de símbolos", panelTabla(tablaSimbolos));
+
+        var panelErrores = new JPanel(
+                new BorderLayout(0, 8)
+        );
+
+        panelErrores.setBorder(
+                BorderFactory.createEmptyBorder(
+                        8, 8, 8, 8
+                )
+        );
+
+        panelErrores.add(
+                contadorErrores,
+                BorderLayout.NORTH
+        );
+
+        panelErrores.add(
+                panelTabla(tablaErrores),
                 BorderLayout.CENTER
         );
 
         pestanas.addTab(
-                "Tabla de tipos",
-                tabla(tipos)
-        );
-
-        pestanas.addTab(
-                "Tabla de símbolos",
-                tabla(simbolos)
-        );
-
-        pestanas.addTab(
                 "Errores",
-                tabla(errores)
+                panelErrores
         );
 
         pestanas.addTab(
                 "AST",
                 new JScrollPane(ast)
+        );
+
+        pestanas.addTab(
+                "Cuartetas",
+                new JScrollPane(cuartetasTexto)
         );
 
         var izquierda = new JSplitPane(
@@ -206,7 +246,17 @@ public final class VentanaCompilador extends JFrame {
                 )
         );
 
-        add(barra, BorderLayout.NORTH);
+        var buscador = new Buscador(pestanas, editor, tablaTipos, tablaSimbolos,
+                tablaErrores, ast, cuartetasTexto);
+        buscador.instalar(getRootPane());
+        JButton buscar = new JButton("Buscar");
+        buscar.setToolTipText("Buscar (⌘F o Ctrl+F)");
+        buscar.addActionListener(e -> buscador.abrir());
+        barra.add(buscar);
+        var superior = new JPanel(new BorderLayout());
+        superior.add(barra, BorderLayout.NORTH);
+        superior.add(buscador, BorderLayout.SOUTH);
+        add(superior, BorderLayout.NORTH);
 
         add(division, BorderLayout.CENTER);
 
@@ -221,11 +271,13 @@ public final class VentanaCompilador extends JFrame {
 
                     @Override
                     public void insertUpdate(DocumentEvent e) {
+                        actualizarNumerosLinea();
                         textoModificado();
                     }
 
                     @Override
                     public void removeUpdate(DocumentEvent e) {
+                        actualizarNumerosLinea();
                         textoModificado();
                     }
 
@@ -234,6 +286,62 @@ public final class VentanaCompilador extends JFrame {
                     }
                 }
         );
+    }
+
+    private void configurarNumerosLinea(Font fuente) {
+
+        numerosLinea.setFont(fuente);
+
+        numerosLinea.setEditable(false);
+
+        numerosLinea.setFocusable(false);
+
+        numerosLinea.setBackground(
+                java.awt.Color.decode("#21222C")
+        );
+
+        numerosLinea.setForeground(
+                java.awt.Color.decode("#6272A4")
+        );
+
+        numerosLinea.setBorder(
+                BorderFactory.createEmptyBorder(
+                        0, 6, 0, 8
+                )
+        );
+    }
+
+    private void actualizarNumerosLinea() {
+
+        int cantidad = editor.getDocument()
+                .getDefaultRootElement()
+                .getElementCount();
+
+        int digitos = String.valueOf(cantidad).length();
+
+        numerosLinea.setColumns(digitos + 1);
+
+        var texto = new StringBuilder();
+
+        for (int linea = 1; linea <= cantidad; linea++) {
+
+            if (linea > 1) {
+                texto.append('\n');
+            }
+
+            texto.append(
+                    String.format(
+                            "%" + digitos + "d",
+                            linea
+                    )
+            );
+        }
+
+        numerosLinea.setText(
+                texto.toString()
+        );
+
+        numerosLinea.setCaretPosition(0);
     }
 
     private static DefaultTableModel modelo(
@@ -254,11 +362,23 @@ public final class VentanaCompilador extends JFrame {
         };
     }
 
-    private static JScrollPane tabla(
+    private JTable tabla(
             DefaultTableModel modelo
     ) {
 
-        JTable tabla = new JTable(modelo);
+        JTable tabla = new JTable(modelo) {
+            @Override
+            public String getToolTipText(java.awt.event.MouseEvent e) {
+                int fila = rowAtPoint(e.getPoint());
+                int columna = columnAtPoint(e.getPoint());
+                if (fila < 0 || columna < 0) return null;
+                if (getModel().getColumnName(convertColumnIndexToModel(columna)).equals("Archivo")
+                        && getModel() == errores && resultado != null) {
+                    return resultado.diagnosticos().get(convertRowIndexToModel(fila)).archivo().toString();
+                }
+                return String.valueOf(getValueAt(fila, columna));
+            }
+        };
 
         tabla.setFillsViewportHeight(true);
 
@@ -266,9 +386,7 @@ public final class VentanaCompilador extends JFrame {
 
         tabla.setRowHeight(23);
 
-        tabla.setAutoResizeMode(
-                JTable.AUTO_RESIZE_OFF
-        );
+        tabla.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
 
         for (
                 int i = 0;
@@ -289,11 +407,14 @@ public final class VentanaCompilador extends JFrame {
                 default -> 155;
             };
 
-            tabla.getColumnModel()
-                    .getColumn(i)
-                    .setPreferredWidth(ancho);
+            var columna = tabla.getColumnModel().getColumn(i);
+            columna.setPreferredWidth(ancho);
         }
 
+        return tabla;
+    }
+
+    private static JScrollPane panelTabla(JTable tabla) {
         var scroll = new JScrollPane(tabla);
 
         scroll.setMinimumSize(
@@ -301,6 +422,37 @@ public final class VentanaCompilador extends JFrame {
         );
 
         return scroll;
+    }
+
+    private void configurarErrores(JTable tabla) {
+        tabla.setToolTipText("Doble clic para ir al error");
+        tabla.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (SwingUtilities.isLeftMouseButton(e) && e.getClickCount() == 2)
+                    irAlError(tabla, tabla.rowAtPoint(e.getPoint()));
+            }
+        });
+        tabla.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "irAlError");
+        tabla.getActionMap().put("irAlError", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                irAlError(tabla, tabla.getSelectedRow());
+            }
+        });
+    }
+
+    private void irAlError(JTable tabla, int fila) {
+        if (fila < 0 || resultado == null) return;
+        var error = resultado.diagnosticos().get(tabla.convertRowIndexToModel(fila));
+        Path destino = error.archivo();
+        if (!archivo.toAbsolutePath().normalize().equals(destino)) {
+            abrir(destino);
+            if (!archivo.toAbsolutePath().normalize().equals(destino)) return;
+        }
+        editor.requestFocusInWindow();
+        editor.irAPosicion(error.linea(), error.columna());
+        estado.setText(destino + " — " + error.descripcion());
     }
 
     private void seleccionarCarpeta() {
@@ -505,7 +657,11 @@ public final class VentanaCompilador extends JFrame {
 
         errores.setRowCount(0);
 
+        actualizarContadorErrores();
+
         ast.setText("");
+
+        cuartetasTexto.setText("");
 
         verArbol.setEnabled(false);
     }
@@ -587,13 +743,18 @@ public final class VentanaCompilador extends JFrame {
 
         cargar(errores, nuevo.errores());
 
+        actualizarContadorErrores();
+
         ast.setText(
                 nuevo.astTexto()
         );
 
+        cuartetasTexto.setText(nuevo.cuartetasTexto());
+        cuartetasTexto.setCaretPosition(0);
+
         ast.setCaretPosition(0);
 
-        verArbol.setEnabled(true);
+        verArbol.setEnabled(nuevo.raiz() != null);
 
         estado.setText(
                 nuevo.estado()
@@ -602,6 +763,10 @@ public final class VentanaCompilador extends JFrame {
         if (!nuevo.errores().isEmpty()) {
 
             pestanas.setSelectedIndex(2);
+
+        } else if (!nuevo.cuartetas().isEmpty()) {
+
+            pestanas.setSelectedIndex(4);
 
         } else if (nuevo.tipos().isEmpty()
                 && !nuevo.simbolos().isEmpty()) {
@@ -627,11 +792,30 @@ public final class VentanaCompilador extends JFrame {
         }
     }
 
+    private void actualizarContadorErrores() {
+
+        int cantidad = errores.getRowCount();
+
+        String etiqueta = cantidad == 1
+                ? "error"
+                : "errores";
+
+        contadorErrores.setText(
+                "Errores encontrados: "
+                        + cantidad
+                        + " "
+                        + etiqueta
+                        + (cantidad == 0 ? "" : "  ·  Doble clic o Enter para ir al origen")
+        );
+    }
+
     private void mostrarFallo(String mensaje) {
 
         errores.addRow(
-                new Object[]{"", "", mensaje}
+                new Object[]{"", "", archivo.getFileName(), archivo.toAbsolutePath().getParent(), mensaje}
         );
+
+        actualizarContadorErrores();
 
         pestanas.setSelectedIndex(2);
 

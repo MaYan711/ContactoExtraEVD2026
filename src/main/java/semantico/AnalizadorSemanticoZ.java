@@ -4,6 +4,7 @@ import ast.Ast;
 import ast.z.AstZ;
 import semantico.errores.ErrorSemantico;
 
+import java.nio.file.Path;
 import java.util.*;
 
 public final class AnalizadorSemanticoZ {
@@ -33,32 +34,19 @@ public final class AnalizadorSemanticoZ {
     ) {
         clases.clear();
 
-        var carpeta = archivo
-                .toAbsolutePath()
-                .normalize()
-                .getParent();
-
+        Path origen = archivo.toAbsolutePath().normalize();
+        Path carpeta = origen.getParent();
         String paquete = paquete(programa);
-
         if (!paquete.isEmpty()) {
-            var partes = paquete.split("\\.");
-            var raiz = carpeta;
-
-            for (int i = partes.length - 1;
-                 i >= 0 && raiz != null;
-                 i--) {
-
-                if (!raiz.getFileName().toString()
-                        .equals(partes[i])) {
-                    raiz = null;
-                    break;
-                }
-
-                raiz = raiz.getParent();
+            Path relativa = Path.of(paquete.replace('.', '/'));
+            if (!carpeta.endsWith(relativa)) {
+                var posicion = programa.paquete().posicion();
+                return List.of(new ErrorSemantico(
+                        "El paquete " + paquete + " no coincide con la ruta del archivo",
+                        posicion.linea(), posicion.columna()));
             }
-
-            if (raiz != null) {
-                carpeta = raiz;
+            for (int i = 0; i < relativa.getNameCount(); i++) {
+                carpeta = carpeta.getParent();
             }
         }
 
@@ -68,9 +56,7 @@ public final class AnalizadorSemanticoZ {
                     .filter(x -> x.toString().endsWith(".z"))
                     .toList()) {
 
-                if (ruta.equals(
-                        archivo.toAbsolutePath().normalize()
-                )) {
+                if (ruta.equals(origen)) {
                     continue;
                 }
 
@@ -80,10 +66,11 @@ public final class AnalizadorSemanticoZ {
                                     java.nio.file.Files.readString(ruta)
                             );
 
-                    clases.putIfAbsent(
-                            clave(externo),
-                            externo
-                    );
+                    String nombre = clave(externo);
+                    Path esperada = carpeta.resolve(nombre.replace('.', '/') + ".z");
+                    if (ruta.equals(esperada)) {
+                        clases.putIfAbsent(nombre, externo);
+                    }
 
                 } catch (java.io.IOException
                          | IllegalArgumentException ex) {
@@ -106,6 +93,18 @@ public final class AnalizadorSemanticoZ {
                 analizar(programa)
         );
 
+        for (var entrada : programa.importaciones()) {
+            boolean existe = entrada.comodin()
+                    ? clases.values().stream().anyMatch(c -> paquete(c).equals(entrada.ruta()))
+                    : clases.containsKey(entrada.ruta());
+            if (!existe) {
+                String tipo = entrada.comodin() ? "Paquete" : "Clase";
+                resultado.add(new ErrorSemantico(
+                        tipo + " inexistente en import: " + entrada.ruta(),
+                        entrada.posicion().linea(), entrada.posicion().columna()));
+            }
+        }
+
         String nombreArchivo =
                 archivo.getFileName().toString();
 
@@ -126,6 +125,10 @@ public final class AnalizadorSemanticoZ {
         }
 
         return List.copyOf(resultado);
+    }
+
+    public List<AstZ.ProgramaZ> entornoClases() {
+        return List.copyOf(clases.values());
     }
 
     private String paquete(AstZ.ProgramaZ programa) {

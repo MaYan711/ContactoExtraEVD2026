@@ -1,0 +1,7 @@
+public class Doble {
+    public int factor = 2;
+
+    public int aplicar(int valor) {
+        return factor * valor;
+    }
+}

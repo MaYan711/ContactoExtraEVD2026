@@ -673,7 +673,7 @@ public final class AnalizadorRetornosY {
     }
 
     private void error(String mensaje, Ast.Posicion posicion) {
-        errores.add(new ErrorSemantico(mensaje, posicion.linea(), posicion.columna()));
+        errores.add(new ErrorSemantico(mensaje, posicion));
     }
 
     public TablaSimbolos obtenerTablaSimbolos() {

@@ -1,17 +1,15 @@
 package semantico.tipos;
 
+import ast.Ast;
 import ast.y.AstY;
 import semantico.errores.ErrorSemantico;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-
-import ast.Ast;
-import java.math.BigInteger;
-import ast.Ast;
 
 public final class TablaTipos {
 
@@ -178,7 +176,7 @@ public final class TablaTipos {
             String mensaje
     ) {
         errores.add(new ErrorSemantico(
-                mensaje, nodo.posicion().linea(), nodo.posicion().columna()
+                mensaje, nodo.posicion()
         ));
     }
     public Optional<CampoRegistrado> buscarCampo(String estructura, String campo) {

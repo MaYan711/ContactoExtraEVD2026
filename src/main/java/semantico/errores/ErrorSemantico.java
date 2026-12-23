@@ -1,12 +1,14 @@
 package semantico.errores;
 
-public record ErrorSemantico(
+import ast.Ast;
+import java.nio.file.Path;
 
-        String descripcion,
+public record ErrorSemantico(String descripcion, int linea, int columna, Path archivo) {
+    public ErrorSemantico(String descripcion, int linea, int columna) {
+        this(descripcion, linea, columna, null);
+    }
 
-        int linea,
-
-        int columna
-
-) {
+    public ErrorSemantico(String descripcion, Ast.Posicion posicion) {
+        this(descripcion, posicion.linea(), posicion.columna(), posicion.archivo());
+    }
 }

@@ -1,1 +1,0 @@
-pbpaste > clases-pig.txt

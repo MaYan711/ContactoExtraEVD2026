@@ -31,6 +31,10 @@ public class Main {
                 imprimir("ERRORES", AnalisisEditor.COLUMNAS_ERRORES, resultado.errores());
             }
 
+            if (!resultado.cuartetas().isEmpty()) {
+                System.out.println("CUARTETAS");
+                System.out.println(resultado.cuartetasTexto());
+            }
             System.out.println(resultado.estado());
             return;
         }

@@ -66,6 +66,22 @@ public final class EditorCodigo extends JTextPane {
         );
     }
 
+    void irAPosicion(int linea, int columna) {
+        if (linea < 1) return;
+        var documento = getDocument();
+        var raiz = documento.getDefaultRootElement();
+        var elemento = raiz.getElement(Math.min(linea, raiz.getElementCount()) - 1);
+        int inicio = elemento.getStartOffset();
+        int fin = Math.min(elemento.getEndOffset() - 1, documento.getLength());
+        try {
+            String texto = documento.getText(inicio, fin - inicio);
+            int indice = Math.clamp(columna - 1, 0, texto.codePointCount(0, texto.length()));
+            setCaretPosition(inicio + texto.offsetByCodePoints(0, indice));
+        } catch (javax.swing.text.BadLocationException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     public void establecerExtension(String extension) {
 
         this.extension = extension;

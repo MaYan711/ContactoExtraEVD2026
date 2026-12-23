@@ -3,7 +3,7 @@ package ast.visual;
 import javax.swing.JPanel;
 import java.awt.*;
 
-public class PanelAst extends JPanel {
+public final class PanelAst extends JPanel {
 
     private static final int ALTO_NODO = 45;
 

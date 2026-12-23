@@ -43,7 +43,7 @@ public final class DimensionesY {
         return List.copyOf(resultado);
     }
 
-    private static Optional<BigInteger> constante(Ast.Expresion expresion) {
+    public static Optional<BigInteger> constante(Ast.Expresion expresion) {
         if (expresion instanceof Ast.Entero entero) {
             return Optional.of(entero.valor());
         }
@@ -112,7 +112,7 @@ public final class DimensionesY {
             String mensaje
     ) {
         errores.add(new ErrorSemantico(
-                mensaje, nodo.posicion().linea(), nodo.posicion().columna()
+                mensaje, nodo.posicion()
         ));
     }
 }

@@ -1,7 +1,7 @@
 lexer grammar YLexer;
 
 tokens {
-    INDENT, //revisar indentacion, crear una clase en java donde veo los tabular y ver los espacios de 0-4
+    INDENT,
     DEDENT,
     ERROR_INDENTACION
 }
@@ -40,8 +40,8 @@ BOOL_VERDADERO : 'verdadero';
 BOOL_FALSO     : 'falso';
 
 FLECHA      : '->';
-INCREMENTO  : '++'; // abreviada
-DECREMENTO  : '--'; // abreviada
+INCREMENTO  : '++';
+DECREMENTO  : '--';
 IGUALDAD    : '==';
 DIFERENTE   : '!=';
 MENOR_IGUAL : '<=';
